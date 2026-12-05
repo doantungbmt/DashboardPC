@@ -1,0 +1,29 @@
+#!/bin/sh
+# NetworkManager dispatcher: khi cam dien thoai bat USB tethering,
+# chi dung ket noi USB de noi chuyen voi dien thoai, KHONG dung lam internet.
+# -> Internet cua PC van di qua Wi-Fi.
+# Cai vao: /etc/NetworkManager/dispatcher.d/90-usb-tether-no-default (chmod 755, owner root)
+
+IFACE="$1"
+ACTION="$2"
+[ "$ACTION" = "up" ] || exit 0
+[ -n "$CONNECTION_UUID" ] || exit 0
+
+# Chi ap dung cho interface USB tethering (RNDIS/NCM/CDC Ethernet cua dien thoai)
+DRIVER=$(basename "$(readlink -f /sys/class/net/$IFACE/device/driver 2>/dev/null)" 2>/dev/null)
+case "$DRIVER" in
+  rndis_host|cdc_ncm|cdc_ether|ipheth) ;;
+  *) exit 0 ;;
+esac
+
+# Da cau hinh roi thi thoi (tranh lap vo han khi reapply)
+CUR=$(nmcli -g ipv4.never-default connection show "$CONNECTION_UUID" 2>/dev/null)
+[ "$CUR" = "yes" ] && exit 0
+
+logger -t usb-tether "$IFACE ($DRIVER): tat default route + DNS, giu Wi-Fi lam internet"
+nmcli connection modify "$CONNECTION_UUID" \
+    ipv4.never-default yes ipv4.ignore-auto-dns yes \
+    ipv6.never-default yes ipv6.ignore-auto-dns yes \
+    connection.autoconnect yes
+nmcli device reapply "$IFACE" >/dev/null 2>&1 || nmcli connection up "$CONNECTION_UUID" >/dev/null 2>&1
+exit 0

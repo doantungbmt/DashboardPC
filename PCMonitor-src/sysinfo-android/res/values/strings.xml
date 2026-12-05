@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PC Monitor</string>
+    <string name="a11y_label">PC Monitor - tự bật chia sẻ USB</string>
+    <string name="a11y_desc">Chỉ dùng để tự bấm bật \"USB tethering\" trong Cài đặt khi điện thoại được cắm vào PC. Không đọc hay gửi dữ liệu nào khác.</string>
+</resources>

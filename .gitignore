@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+
+# Build app Android (tao lai bang build.sh)
+PCMonitor-src/sysinfo-android/build/
+*.idsig
+
+# Khoa ky app: KHONG dua len git. Giu ban sao rieng, mat file nay thi ban build moi
+# khong cai de len app cu duoc (phai go app, bat lai Tro nang).
+*.keystore
+*.jks
