@@ -178,6 +178,27 @@ def ipv4_addrs():
     return res
 
 
+def physical_ifaces():
+    """Card mang that (co /sys/class/net/X/device): Wi-Fi, LAN, cap USB.
+    Bo interface ao (tailscale0...) vi luu luong cua no da tinh trong card that -> tranh dem 2 lan."""
+    try:
+        return {n for n in os.listdir("/sys/class/net")
+                if os.path.exists(f"/sys/class/net/{n}/device")}
+    except OSError:
+        return set()
+
+
+def default_iface():
+    """Interface cua default route co metric nho nhat (doc /proc/net/route, khong goi lenh)."""
+    best = None
+    for line in read("/proc/net/route").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 8 and f[1] == "00000000" and f[7] == "00000000" and int(f[3], 16) & 1:
+            if best is None or int(f[6]) < best[0]:
+                best = (int(f[6]), f[0])
+    return best[1] if best else ""
+
+
 # ====================================================================== GPU NVIDIA
 def gpu_info():
     try:
@@ -337,7 +358,7 @@ class Collector:
         self.fresh = threading.Condition(self.lock)   # bao cho WebSocket khi co mau moi
         self.seq = 0
         self.snapshot = b"{}"
-        self.slow = {"gpus": [], "ips": {}}
+        self.slow = {"gpus": [], "ips": {}, "phys": set(), "main": ""}
 
     def start(self):
         threading.Thread(target=self._slow_loop, daemon=True).start()
@@ -345,7 +366,8 @@ class Collector:
 
     def _slow_loop(self):
         while True:
-            data = {"gpus": gpu_info(), "ips": ipv4_addrs()}
+            data = {"gpus": gpu_info(), "ips": ipv4_addrs(),
+                    "phys": physical_ifaces(), "main": default_iface()}
             with self.lock:
                 self.slow = data
             time.sleep(SLOW_SEC)
@@ -371,6 +393,12 @@ class Collector:
                                 "tx": max(0.0, (tx - prev_net[name][1]) / dt)})
             # interface co IP + nhieu luu luong len truoc
             net.sort(key=lambda n: (n["ip"] == "", -(n["rx"] + n["tx"])))
+            # tong cac card that (app ve 1 bieu do chung)
+            tot = [n for n in net if n["iface"] in slow["phys"]] or net
+            main = slow["main"]
+            net_total = {"rx": sum(n["rx"] for n in tot), "tx": sum(n["tx"] for n in tot),
+                         "ifaces": [n["iface"] for n in tot],
+                         "main": main, "ip": slow["ips"].get(main, "")}
 
             uptime = float(read("/proc/uptime", "0").split()[0])
             load = [float(x) for x in read("/proc/loadavg", "0 0 0").split()[:3]]
@@ -387,6 +415,7 @@ class Collector:
                 "cpu_temp": cpu_temp(),
                 "mem": memory(),
                 "net": net[:4],
+                "net_total": net_total,
                 "gpus": slow["gpus"],
                 "weather": WEATHER.data,
             })
