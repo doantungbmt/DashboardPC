@@ -33,6 +33,8 @@ public class DashboardView extends View {
     static final int C_BLUE = 0xFF58A6FF;
     static final int C_GREEN = 0xFF7EE787;
     static final int C_PURPLE = 0xFFBC8CFF;
+    static final int C_ORANGE = 0xFFFFA657;  // mang: nhan (↓)
+    static final int C_CYAN = 0xFF39C5CF;    // mang: gui (↑)
     static final int C_WARN = 0xFFD29922;
     static final int C_CRIT = 0xFFF85149;
     static final int C_LINE = 0xFF30363D;   // duong ke phan cach
@@ -59,6 +61,8 @@ public class DashboardView extends View {
     private final float[] cpuHist = new float[HIST];
     private final float[] ramHist = new float[HIST];
     private final float[] gpuHist = new float[HIST];
+    private final float[] rxHist = new float[HIST];   // byte/s, tong cac card mang
+    private final float[] txHist = new float[HIST];
     private int histCount, histPos;
     private int layoutSig = -1;
 
@@ -99,10 +103,13 @@ public class DashboardView extends View {
         cpuHist[histPos] = (float) d.optDouble("cpu", 0);
         ramHist[histPos] = mem == null ? 0 : pct(mem.optDouble("used"), mem.optDouble("total"));
         gpuHist[histPos] = (gpus != null && gpus.length() > 0) ? (float) gpus.optJSONObject(0).optDouble("util", 0) : 0;
+        double[] net = netTotal(d);
+        rxHist[histPos] = (float) net[0];
+        txHist[histPos] = (float) net[1];
         histPos = (histPos + 1) % HIST;
         if (histCount < HIST) histCount++;
 
-        int sig = len(d, "net") * 10 + len(d, "gpus");
+        int sig = len(d, "gpus");
         if (sig != layoutSig) {
             layoutSig = sig;
             requestLayout();
@@ -114,6 +121,21 @@ public class DashboardView extends View {
         status = s;
         online = ok;
         invalidate();
+    }
+
+    /** {nhan, gui} byte/s cua ca PC. Service cu khong co "net_total" -> tu cong, bo tailscale (trung voi Wi-Fi). */
+    private static double[] netTotal(JSONObject d) {
+        JSONObject t = d.optJSONObject("net_total");
+        if (t != null) return new double[]{t.optDouble("rx", 0), t.optDouble("tx", 0)};
+        double rx = 0, tx = 0;
+        JSONArray a = d.optJSONArray("net");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject n = a.optJSONObject(i);
+            if (n == null || n.optString("iface").startsWith("tailscale")) continue;
+            rx += n.optDouble("rx", 0);
+            tx += n.optDouble("tx", 0);
+        }
+        return new double[]{rx, tx};
     }
 
     private static int len(JSONObject d, String k) {
@@ -147,7 +169,7 @@ public class DashboardView extends View {
             case CPU: return d(10 + 20 + 34 + 10 + 18 + 30 + 30 + 10);
             case RAM: return d(10 + 20 + 34 + 10 + 18 * 3 + 30 + 10);
             case GPU: return d(10 + 20 + 34 + 10 + 18 + 10 + 18 + 30 + 10);
-            case NET: return d(10 + 18 + Math.max(1, data == null ? 1 : len(data, "net")) * 34 + 6);
+            case NET: return d(10 + 20 + 34 + 18 + 30 + 10);
             case WEATHER: return d(10 + 18 + 42 + 4 + 20 + 3 * 18 + 6);
         }
         return d(60);
@@ -344,20 +366,45 @@ public class DashboardView extends View {
         if (idx == 0) graph(cv, gpuHist, x, y, w, r.bottom - d(10) - y, C_GREEN);
     }
 
+    /** The mang giong the GPU: tieu de mau, so lon, 1 dong phu, bieu do 90 giay (gop moi card mang). */
     private void drawNet(Canvas cv, RectF r) {
+        if (data == null || histCount == 0) return;
         float x = r.left + d(10), w = r.width() - d(20), y = r.top + d(10);
-        title(cv, "MẠNG", x, y);
+        JSONObject t = data.optJSONObject("net_total");
+        String main = t == null ? "" : t.optString("main"), ip = t == null ? "" : t.optString("ip");
+        bigTitle(cv, "MẠNG", main + (main.length() > 0 && ip.length() > 0 ? " · " : "") + ip, C_ORANGE, x, y, w);
+        y += d(20);
+        int last = (histPos - 1 + HIST) % HIST;
+        String[] down = fmtB(rxHist[last]).split(" ");
+        text(cv, "↓", x, y + d(28), 20, C_ORANGE, true, Paint.Align.LEFT);
+        float bx = bigText(cv, down[0], down[1] + "/s", x + measure("↓", 20, true) + d(3), y + d(28));
+        text(cv, "↑ " + fmtB(txHist[last]) + "/s", bx + d(12), y + d(28), 15, C_CYAN, true, Paint.Align.LEFT);
+        y += d(34);
+        float peakRx = peak(rxHist), peakTx = peak(txHist);
+        rowText(cv, "Đỉnh 90 giây", "↓ " + fmtB(peakRx) + "/s  ·  ↑ " + fmtB(peakTx) + "/s", x, w, y + d(13));
         y += d(18);
-        if (data == null) return;
-        JSONArray a = data.optJSONArray("net");
-        if (a == null) return;
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject n = a.optJSONObject(i);
-            text(cv, n.optString("iface"), x, y + d(12), 12, C_TEXT, true, Paint.Align.LEFT);
-            text(cv, n.optString("ip"), x + w, y + d(12), 12, C_MUTED, false, Paint.Align.RIGHT);
-            text(cv, "↓ " + fmtB(n.optDouble("rx")) + "/s", x, y + d(28), 12, C_BLUE, false, Paint.Align.LEFT);
-            text(cv, "↑ " + fmtB(n.optDouble("tx")) + "/s", x + w, y + d(28), 12, C_GREEN, false, Paint.Align.RIGHT);
-            y += d(34);
+        float scale = niceScale(Math.max(peakRx, peakTx));
+        float h = r.bottom - d(10) - y;
+        if (!frame(cv, x, y, w, h)) return;
+        text(cv, fmtB(scale) + "/s", x + d(4), y + d(11), 10, C_MUTED, false, Paint.Align.LEFT);
+        series(cv, rxHist, scale, x, y, w, h, C_ORANGE, true);
+        series(cv, txHist, scale, x, y, w, h, C_CYAN, false);
+    }
+
+    private float peak(float[] hist) {
+        float m = 0;
+        for (int i = 0; i < histCount; i++) m = Math.max(m, hist[(histPos - 1 - i + HIST * 2) % HIST]);
+        return m;
+    }
+
+    /** Thang bieu do mang: 10K, 20K, 50K, 100K ... (toi thieu 10 KB/s de luc ranh khong phong to nhieu). */
+    private static float niceScale(float peak) {
+        float base = 10 * 1024;
+        int[] m = {1, 2, 5};
+        for (int i = 0; ; i++) {
+            float s = base * m[i % 3];
+            if (s >= peak || s > 5e9f) return s;
+            if (i % 3 == 2) base = (base == 100f * 1024 || base == 100f * 1024 * 1024) ? base / 100 * 1024 : base * 10;
         }
     }
 
@@ -433,7 +480,10 @@ public class DashboardView extends View {
 
     /** Ve so lon + don vi, tra ve toa do x ket thuc. */
     private float bigNumber(Canvas cv, int v, String unit, float x, float baseline) {
-        String s = String.valueOf(v);
+        return bigText(cv, String.valueOf(v), unit, x, baseline);
+    }
+
+    private float bigText(Canvas cv, String s, String unit, float x, float baseline) {
         text(cv, s, x, baseline, 28, C_WHITE, true, Paint.Align.LEFT);
         float x2 = x + measure(s, 28, true) + d(2);
         text(cv, unit, x2, baseline, 14, C_MUTED, false, Paint.Align.LEFT);
@@ -453,27 +503,39 @@ public class DashboardView extends View {
         }
     }
 
+    /** Bieu do % (CPU/RAM/GPU). */
     private void graph(Canvas cv, float[] hist, float x, float y, float w, float h, int color) {
-        if (h < d(16)) return;
+        if (frame(cv, x, y, w, h)) series(cv, hist, 100, x, y, w, h, color, true);
+    }
+
+    /** Nen bieu do + vach 50%. Tra ve false neu qua thap de ve. */
+    private boolean frame(Canvas cv, float x, float y, float w, float h) {
+        if (h < d(16)) return false;
         pFill.setColor(0xFF11151B);
         rf.set(x, y, x + w, y + h);
         cv.drawRoundRect(rf, d(3), d(3), pFill);
-        // vach 50%
         pFill.setColor(C_TRACK);
         cv.drawRect(x, y + h / 2, x + w, y + h / 2 + 1, pFill);
+        return true;
+    }
+
+    /** 1 duong lich su 90 giay, gia tri `scale` = dinh bieu do. */
+    private void series(Canvas cv, float[] hist, float scale, float x, float y, float w, float h,
+                        int color, boolean fill) {
         if (histCount < 2) return;
         float step = w / (HIST - 1);
         path.reset();
         int start = (histPos - histCount + HIST) % HIST;
         float px0 = x + (HIST - histCount) * step;
         for (int i = 0; i < histCount; i++) {
-            float v = Math.max(0, Math.min(100, hist[(start + i) % HIST]));
-            float px = px0 + i * step, py = y + h - h * v / 100f;
+            float v = Math.max(0, Math.min(scale, hist[(start + i) % HIST]));
+            float px = px0 + i * step, py = y + h - h * v / scale;
             if (i == 0) path.moveTo(px, py);
             else path.lineTo(px, py);
         }
         pLine.setColor(color);
         cv.drawPath(path, pLine);
+        if (!fill) return;
         path.lineTo(x + w, y + h);
         path.lineTo(px0, y + h);
         path.close();

@@ -131,6 +131,8 @@ sau đó chạy `systemctl --user daemon-reload && systemctl --user restart sysi
   "cpu": 0.8, "cpu_cores": [2.0, 0.0, 1.0, 0.0, "..."], "cpu_freq": 1496, "cpu_temp": 32.0,
   "mem": {"total": 33475338240, "used": 5515841536, "swap_total": 8589930496, "swap_used": 0},
   "net": [{"iface": "wlp3s0", "ip": "192.168.1.x", "rx": 4219.2, "tx": 2174.0}],
+  "net_total": {"rx": 1723.3, "tx": 1300.4, "ifaces": ["wlp3s0", "enx06712e3dc2f7", "enp4s0"],
+                "main": "wlp3s0", "ip": "192.168.1.x"},
   "gpus": [{"name": "NVIDIA GeForce RTX 3060", "util": 8.0, "mem_used": 472907776.0,
             "mem_total": 12884901888.0, "temp": 44.0, "power": 9.66, "fan": 0.0}],
   "weather": {"place": "TP. Hồ Chí Minh", "temp": 26.6, "feels": 31.9, "humidity": 84, "wind": 3.7,
@@ -144,6 +146,10 @@ Nguồn dữ liệu:
 - **CPU, RAM, mạng, nhiệt độ:** `/proc`, `/sys`.
 - **GPU:** gọi `nvidia-smi` mỗi 3 giây (`SLOW_SEC`).
 - **IP:** gọi `ip -4 -o addr`.
+- **Tổng mạng (`net_total`):** cộng tốc độ (byte/s) của các card mạng thật, tức các interface có `/sys/class/net/X/device`:
+  Wi-Fi, LAN, cáp USB tới điện thoại. Không cộng interface ảo như `tailscale0`, vì lưu lượng của nó đã đi qua
+  Wi-Fi, cộng vào sẽ bị đếm hai lần. `docker*`, `veth*`, `lo`... đã bị loại từ trước. `main` là interface
+  của default route (đọc `/proc/net/route`). `net` (từng interface) vẫn được trả để tương thích.
 - **Tên CPU:** `/proc/cpuinfo`, rút gọn (bỏ `(R)`, `(TM)`, `13th Gen`, `@ x GHz`, `Processor`).
 - **Tên RAM:** `udevadm info -p /sys/devices/virtual/dmi/id` (SMBIOS, không cần root). Chỉ đọc một lần lúc khởi động.
 - **Thời tiết:** Open-Meteo `/v1/forecast` (`current` + `daily` 3 ngày, `timezone=auto`). Mã WMO được đổi sang
@@ -184,7 +190,7 @@ tethering bị ngắt. Ngoài các lúc đó, một kết nối đã giữ liên
 còn 0,33% khi app đang gọi và 0% khi rảnh, nhưng RAM tăng lên khoảng 40 MB. Bản đó đã được **revert theo yêu cầu**,
 chỉ giữ ý tưởng `SLOW_SEC=5`.
 
-## App "PC Monitor" (bản 2.0, `vn.sysinfo.monitor`)
+## App "PC Monitor" (bản 2.1, `vn.sysinfo.monitor`)
 
 ### Giao diện
 
@@ -192,6 +198,10 @@ chỉ giữ ý tưởng `SLOW_SEC=5`.
 - **Hàng trên:** CPU · RAM · GPU. Tiêu đề chữ lớn, đậm, cùng màu biểu đồ (xanh dương, tím, xanh lá); tên
   linh kiện nhỏ màu xám phía sau; biểu đồ 90 giây.
 - **Hàng dưới:** **Mạng** (trái) | **Thời tiết** (phải). Không còn header và thẻ ổ đĩa.
+- **Thẻ mạng** (bố cục giống thẻ GPU, gộp mọi card mạng thành 1): tiêu đề **MẠNG** màu cam, phía sau là
+  interface ra internet và IP; số lớn là tốc độ nhận ↓ (cam), bên cạnh là tốc độ gửi ↑ (xanh ngọc); dòng
+  "Đỉnh 90 giây"; biểu đồ 90 giây có 2 đường (nhận có tô nền, gửi chỉ có nét). Thang đo tự co giãn theo
+  đỉnh (10K, 20K, 50K … KB/s, thấp nhất 10 KB/s) và được ghi ở góc trên biểu đồ.
 - **Thẻ thời tiết:** góc trên bên phải là ô ngày giờ của PC (giờ to màu xanh ở trên, ngày/tháng/năm ở dưới),
   ngăn với thời tiết bằng một đường kẻ dọc và một đường kẻ ngang. Bên trái ô là biểu tượng, nhiệt độ, mô tả,
   cảm giác như (vàng từ 35°, đỏ từ 40°). Phía dưới trải hết chiều ngang: độ ẩm, gió, dự báo 3 ngày
@@ -286,6 +296,7 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
 | 12 | adb qua mạng (`adb tcpip 5555`, dùng qua đường USB tethering) và `deploy.sh`: cập nhật app mà không cần tắt tethering |
 | 13 | Đổi từ gọi REST mỗi giây sang **WebSocket** `/ws` trên cổng 8082 (service đẩy JSON mỗi giây qua 1 kết nối). Giữ `GET /api/stats` để dò PC, `curl` và dự phòng. App 2.0: client WebSocket tự viết, tự quay về HTTP nếu service không có `/ws`. Đã kiểm chứng: nối lại 1 giây sau khi restart service; với service bản cũ thì dùng HTTP; service mới lên lại thì quay về WebSocket trong 60 giây |
 | 14 | `SLOW_SEC` 5 → 3 giây (GPU, IP cập nhật nhanh hơn). CPU tổng tăng từ 0,73% lên 1,21% một core, chủ yếu do `nvidia-smi` |
+| 15 | Nhánh `net-chart`: service thêm `net_total` (tổng các card mạng thật, bỏ `tailscale0`), app 2.1 vẽ thẻ mạng giống thẻ GPU với 1 biểu đồ gộp nhận/gửi thay cho danh sách từng interface |
 
 ## Chưa kiểm chứng
 

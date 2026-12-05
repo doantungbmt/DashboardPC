@@ -32,7 +32,7 @@ App tự tìm PC: thử IP lần trước, sau đó bảng ARP của điện tho
 - **Nhấn giữ màn hình**: nhập IP:cổng thủ công, `:cổng` để tự dò với cổng khác 8082, hoặc chuyển về *Tự động*.
 - Màn hình luôn sáng khi đang cắm PC hoặc vừa nhận dữ liệu. Xoay ngang để thấy CPU/RAM/GPU trên cùng một hàng.
 - Hiển thị (toàn màn hình, ẩn thanh điều hướng): CPU (%, nhiệt độ, xung, từng luồng, biểu đồ 90 giây),
-  RAM/swap/uptime, GPU NVIDIA (%, nhiệt, công suất, VRAM, quạt), tốc độ mạng (trái),
+  RAM/swap/uptime, GPU NVIDIA (%, nhiệt, công suất, VRAM, quạt), mạng (trái: tổng mọi card mạng, ↓/↑ + biểu đồ 90 giây),
   thời tiết Open-Meteo + giờ và ngày của PC (phải).
 
 ## Build lại từ mã nguồn (trên Ubuntu, không cần Android Studio)
