@@ -20,6 +20,12 @@ public class AutoStart extends BroadcastReceiver {
     private static boolean lastConn;
     private static long disconnectedAt;
 
+    /** Dashboard dang mo bao trang thai USB hien tai. Sau khi app vua cai lai / process vua tao lai,
+     *  lastConn = false se lam lan doi che do USB ke tiep (vd luc tat/bat lai tethering) bi tuong la cam moi. */
+    static void sync(boolean conn) {
+        lastConn = conn;
+    }
+
     @Override
     public void onReceive(Context c, Intent i) {
         String a = i.getAction();

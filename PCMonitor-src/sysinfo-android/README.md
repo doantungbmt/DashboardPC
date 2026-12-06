@@ -17,6 +17,8 @@ và cứ 60 giây thử lại WebSocket.
   tự bật **USB tethering**, tự tìm PC.
 - Điện thoại khởi động lại → tự mở dashboard.
 - Rút cáp / PC tắt quá 90 giây → thôi giữ màn hình sáng, màn hình tự tắt theo thời gian chờ của máy.
+- (2.2) Đang cắm PC, tethering "bật" mà 40 giây không có dữ liệu (đường truyền chết, ví dụ PC tắt mà cổng USB
+  vẫn cấp điện) → tự tắt rồi bật lại tethering, giống rút cắm cáp. Không được thì thử lại, giãn dần tới 10 phút.
 
 Vì sao cần Trợ năng: trên Android 5 (Kyocera KYV37) cả app thường lẫn `adb shell` đều không có
 quyền `MANAGE_USB` để bật chia sẻ USB; chỉ app Cài đặt của hệ thống làm được. Dịch vụ Trợ năng

@@ -11,40 +11,68 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 /**
- * Dich vu Tro nang: tu bam bat cong tac "USB tethering" trong Cai dat.
+ * Dich vu Tro nang: tu bam cong tac "USB tethering" trong Cai dat.
  *
  * Can thiet vi tren Android 5 (Kyocera KYV37) ca app thuong lan adb shell deu khong co
  * quyen MANAGE_USB de bat chia se USB; chi app Cai dat cua he thong lam duoc.
- * Chi hanh dong khi chinh app yeu cau qua request(), trong toi da WINDOW_MS,
+ * Chi hanh dong khi chinh app yeu cau qua request()/requestReset(), trong toi da WINDOW_MS,
  * va chi trong goi com.android.settings.
+ *
+ * Hai che do:
+ *  - request():      dang tat -> bam bat.
+ *  - requestReset(): dang bat nhung duong truyen chet (vd PC tat ma cong USB van cap dien,
+ *                    PC bat lai thi khong gui duoc goi nao) -> bam tat, giu tat OFF_HOLD_MS,
+ *                    bam bat lai. Tuong duong rut cap ra cam lai.
  */
 public class TetherClicker extends AccessibilityService {
     private static final String TAG = UsbTether.TAG;
     private static final String SETTINGS = "com.android.settings";
     private static final String[] LABELS = {"USB tethering", "Chia sẻ kết nối USB", "USBテザリング"};
     private static final long WINDOW_MS = 15000;
+    private static final long RESET_WINDOW_MS = 20000;
+    /** Giu tethering tat it nhat ngan nay truoc khi bat lai, de PC nhan lai thiet bi tu dau. */
+    private static final long OFF_HOLD_MS = 1500;
 
-    private static volatile boolean running;
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static volatile TetherClicker self;
+    private static Context app;
     private static volatile long pendingUntil;
-    private final Handler ui = new Handler(Looper.getMainLooper());
+    private static volatile boolean resetMode;
+    private static volatile long offClickedAt;     // >0: da bam tat (che do reset), cho bam bat lai
 
     static boolean isRunning() {
-        return running;
+        return self != null;
     }
 
     /** Mo man hinh chia se ket noi; dich vu se tu bam bat USB tethering. */
     static boolean request(Context c) {
-        if (!running) return false;
-        pendingUntil = SystemClock.elapsedRealtime() + WINDOW_MS;
+        return open(c, false);
+    }
+
+    /** Tat roi bat lai USB tethering (duong truyen dang chet). */
+    static boolean requestReset(Context c) {
+        return open(c, true);
+    }
+
+    private static boolean open(Context c, boolean reset) {
+        if (self == null) return false;
+        app = c.getApplicationContext();
+        resetMode = reset;
+        offClickedAt = 0;
+        long window = reset ? RESET_WINDOW_MS : WINDOW_MS;
+        pendingUntil = SystemClock.elapsedRealtime() + window;
+        UI.removeCallbacks(TIMEOUT);
+        UI.postDelayed(TIMEOUT, window);
         try {
             c.startActivity(new Intent()
                     .setClassName(SETTINGS, SETTINGS + ".Settings$TetherSettingsActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK
                             | Intent.FLAG_ACTIVITY_NO_HISTORY | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
-            Log.i(TAG, "Mo Cai dat de bat USB tethering");
+            Log.i(TAG, reset ? "Mo Cai dat de TAT ROI BAT LAI USB tethering" : "Mo Cai dat de bat USB tethering");
             return true;
         } catch (Exception e) {
             pendingUntil = 0;
+            UI.removeCallbacks(TIMEOUT);
             Log.w(TAG, "Khong mo duoc man hinh chia se ket noi", e);
             return false;
         }
@@ -52,13 +80,13 @@ public class TetherClicker extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
-        running = true;
+        self = this;
         Log.i(TAG, "TetherClicker san sang");
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
-        running = false;
+        self = null;
         return super.onUnbind(intent);
     }
 
@@ -68,30 +96,104 @@ public class TetherClicker extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
+        process();
+    }
+
+    /** Kiem tra lai sau OFF_HOLD_MS (co the khong con su kien nao tu Cai dat). */
+    private static final Runnable RETRY = new Runnable() {
+        @Override
+        public void run() {
+            TetherClicker s = self;
+            if (s != null) s.process();
+        }
+    };
+
+    /** Het WINDOW_MS ma chua xong: van dua dashboard tro lai (app se tu thu lai sau). */
+    private static final Runnable TIMEOUT = new Runnable() {
+        @Override
+        public void run() {
+            if (pendingUntil != 0) finish("het gio, chua xong");
+        }
+    };
+
+    private static final Runnable BACK = new Runnable() {
+        @Override
+        public void run() {
+            Context c = app;
+            if (c != null) c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+    };
+
+    private static void finish(String what) {
+        pendingUntil = 0;
+        UI.removeCallbacks(TIMEOUT);
+        UI.removeCallbacks(RETRY);
+        Log.i(TAG, "USB tethering: " + what);
+        UI.postDelayed(BACK, 1500);
+    }
+
+    private void process() {
         if (SystemClock.elapsedRealtime() > pendingUntil) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || !SETTINGS.equals(String.valueOf(root.getPackageName()))) return;
+        Toggle t = find(root);
+        if (t == null) return;                       // man hinh chua ve xong, cho su kien sau
+        boolean checked = t.sw.isChecked(), enabled = t.sw.isEnabled();
+        long now = SystemClock.elapsedRealtime();
 
-        int r = toggleOn(root);
-        if (r == NOT_FOUND) return;            // man hinh chua ve xong, cho su kien sau
-        pendingUntil = 0;
-        Log.i(TAG, "USB tethering: " + (r == CLICKED ? "da bam bat" : r == ALREADY_ON ? "da bat san" : "khong bam duoc"));
-        ui.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                startActivity(new Intent(TetherClicker.this, MainActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        if (resetMode && offClickedAt == 0) {        // buoc 1: tat
+            if (!checked) {
+                resetMode = false;                   // da tat san -> chi can bat
+            } else {
+                if (!enabled) return;
+                if (!t.click()) {
+                    finish("khong bam tat duoc");
+                    return;
+                }
+                offClickedAt = now;
+                Log.i(TAG, "USB tethering: da bam TAT, cho bat lai");
+                UI.removeCallbacks(RETRY);
+                UI.postDelayed(RETRY, OFF_HOLD_MS);
+                return;
             }
-        }, 1500);
+        }
+        if (resetMode) {                             // buoc 2: cho cong tac ve "tat" va giu du lau
+            if (checked || !enabled) return;         // chua cap nhat / USB dang doi che do
+            long wait = offClickedAt + OFF_HOLD_MS - now;
+            if (wait > 0) {
+                UI.removeCallbacks(RETRY);
+                UI.postDelayed(RETRY, wait);
+                return;
+            }
+        }
+        if (checked) {
+            finish("da bat san");
+        } else if (!enabled) {
+            if (!resetMode) finish("khong bam duoc (USB chua cam vao PC?)");
+        } else {
+            finish(t.click() ? (resetMode ? "da TAT ROI BAT LAI" : "da bam bat") : "khong bam duoc");
+        }
     }
 
-    private static final int NOT_FOUND = 0, CLICKED = 1, ALREADY_ON = 2, FAILED = 3;
+    /** Cong tac "USB tethering": hang trong danh sach, phan tu checkable, dong tieu de. */
+    private static final class Toggle {
+        AccessibilityNodeInfo row, sw, title;
 
-    private static int toggleOn(AccessibilityNodeInfo root) {
+        boolean click() {
+            // Bam vao hang (muc danh sach); khong duoc thi bam cong tac / tieu de
+            AccessibilityNodeInfo[] targets = {row, sw, title.getParent(), title};
+            for (AccessibilityNodeInfo n : targets) {
+                if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+            }
+            return false;
+        }
+    }
+
+    private static Toggle find(AccessibilityNodeInfo root) {
         for (String label : LABELS) {
             for (AccessibilityNodeInfo title : root.findAccessibilityNodeInfosByText(label)) {
-                CharSequence t = title.getText();
-                if (t == null || !label.equalsIgnoreCase(t.toString().trim())) continue;  // bo dong mo ta
+                CharSequence tx = title.getText();
+                if (tx == null || !label.equalsIgnoreCase(tx.toString().trim())) continue;  // bo dong mo ta
                 // Di len tu tieu de toi hang cua muc nay (chua Switch/CheckBox), khong vuot qua danh sach
                 AccessibilityNodeInfo row = title.getParent(), sw = null;
                 for (int up = 0; row != null && up < 3; up++) {
@@ -101,17 +203,14 @@ public class TetherClicker extends AccessibilityService {
                     row = row.getParent();
                 }
                 if (sw == null) continue;
-                if (sw.isChecked()) return ALREADY_ON;
-                if (!sw.isEnabled()) return FAILED;   // USB chua cam vao PC
-                // Bam vao hang (muc danh sach); khong duoc thi bam cong tac / tieu de
-                AccessibilityNodeInfo[] targets = {row, sw, title.getParent(), title};
-                for (AccessibilityNodeInfo n : targets) {
-                    if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return CLICKED;
-                }
-                return FAILED;
+                Toggle t = new Toggle();
+                t.row = row;
+                t.sw = sw;
+                t.title = title;
+                return t;
             }
         }
-        return NOT_FOUND;
+        return null;
     }
 
     private static AccessibilityNodeInfo findCheckable(AccessibilityNodeInfo n) {

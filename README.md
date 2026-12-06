@@ -40,6 +40,14 @@ tự lên**, không cần chạm vào điện thoại.
    *Settings → Tethering*; dịch vụ Trợ năng `TetherClicker` bấm công tắc "USB tethering" rồi đưa dashboard trở lại.
    Nếu tethering tắt lại, ví dụ khi PC reset cổng USB lúc khởi động, app tự thử lại mỗi 30 giây cho tới khi bật được.
    Một lần cắm mới (đã rút quá 3 giây) thì thử ngay, không phải chờ.
+   - **Tethering "bật" nhưng đường truyền chết** (app 2.2): PC tắt mà cổng USB vẫn cấp điện thì điện thoại giữ nguyên
+     chế độ RNDIS. Khi PC bật lại, app thấy RNDIS đang bật nên không làm gì, nhưng PC không gửi được gói nào
+     (kernel báo `rndis_host ... NETDEV WATCHDOG: transmit queue 0 timed out`, DHCP không có IP).
+     Lỗi này xảy ra ở cả hai lần bật máy ngày 06/12/2026, phải rút cắm cáp bằng tay. Bây giờ: đang cắm PC,
+     USB ở RNDIS mà **40 giây** không có dữ liệu thì `TetherClicker` **tắt, giữ 1,5 giây, rồi bật lại** tethering.
+     Cách này tương đương rút cắm cáp: PC nhận lại thiết bị từ đầu. Nếu vẫn không có dữ liệu, các lần thử sau
+     giãn dần (1, 2, 4, 8, tối đa 10 phút), và đếm lại từ đầu khi có dữ liệu. Thời gian 40 giây được đếm lại mỗi khi
+     dashboard quay lại màn hình (bấm Home rồi mở lại thì không bị tắt/bật nhầm).
 4. **Mạng USB lên**: PC nhận IP `192.168.42.71` qua DHCP của điện thoại. Script dispatcher đặt kết nối này
    `never-default` và bỏ DNS của điện thoại, nên internet của PC vẫn đi qua Wi-Fi.
 5. **App tìm PC**: thử IP lần trước, rồi bảng ARP, rồi quét cả subnet `/24` của interface USB
@@ -51,6 +59,11 @@ tự lên**, không cần chạm vào điện thoại.
 Đo thực tế: mở app thì 5 giây sau chia sẻ USB đã bật. Thử mô phỏng PC tắt rồi bật (màn hình điện thoại tắt
 và đang khoá, rút cáp 40 giây rồi cắm lại, không chạm vào máy): **6 giây** sau khi cắm, chia sẻ USB đã bật
 và dashboard có số liệu.
+
+Đo thực tế (đường truyền chết, giả lập bằng cách dừng service): 41 giây không có dữ liệu → bấm tắt → 1,5 giây sau bấm bật →
+PC có IP sau khoảng 4 giây kể từ lúc tắt; dashboard tự quay lại. Trình tự trên PC
+(`USB disconnect` → thiết bị thường → `USB disconnect` → RNDIS) giống hệt lúc rút cắm cáp bằng tay.
+Chưa thử với một lần tắt/bật PC thật.
 
 ## Cài đặt từ đầu
 
@@ -190,7 +203,7 @@ tethering bị ngắt. Ngoài các lúc đó, một kết nối đã giữ liên
 còn 0,33% khi app đang gọi và 0% khi rảnh, nhưng RAM tăng lên khoảng 40 MB. Bản đó đã được **revert theo yêu cầu**,
 chỉ giữ ý tưởng `SLOW_SEC=5`.
 
-## App "PC Monitor" (bản 2.1, `vn.sysinfo.monitor`)
+## App "PC Monitor" (bản 2.2, `vn.sysinfo.monitor`)
 
 ### Giao diện
 
@@ -271,6 +284,8 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
 - **Nhãn công tắc phụ thuộc ngôn ngữ máy.** Máy đang để tiếng Anh, nhãn là "USB tethering". Nếu đổi ngôn ngữ,
   thêm nhãn mới vào `LABELS` trong `TetherClicker.java`.
 - App sẽ tự bật chia sẻ USB khi cắm vào **bất kỳ** máy tính nào.
+- Nếu dừng service lâu (bảo trì), app sẽ coi đường truyền là chết và tắt/bật tethering theo chu kỳ giãn dần
+  (1, 2, 4, 8, 10 phút). Mỗi lần như vậy, kết nối adb qua mạng bị ngắt khoảng 4 giây.
 - Nếu force-stop app thì các bộ thu tự động ngừng chạy cho đến khi mở app lại.
 - **Internet của PC (Wi-Fi) hay chập chờn.** Log ghi nhận NetworkManager rơi về `CONNECTED_SITE` lúc
   00:52–00:55, 01:05–01:06, 01:21–01:22 ngày 05/12/2026. Nguyên nhân không phải do cáp USB. Trong lúc đó,
@@ -297,6 +312,7 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
 | 13 | Đổi từ gọi REST mỗi giây sang **WebSocket** `/ws` trên cổng 8082 (service đẩy JSON mỗi giây qua 1 kết nối). Giữ `GET /api/stats` để dò PC, `curl` và dự phòng. App 2.0: client WebSocket tự viết, tự quay về HTTP nếu service không có `/ws`. Đã kiểm chứng: nối lại 1 giây sau khi restart service; với service bản cũ thì dùng HTTP; service mới lên lại thì quay về WebSocket trong 60 giây |
 | 14 | `SLOW_SEC` 5 → 3 giây (GPU, IP cập nhật nhanh hơn). CPU tổng tăng từ 0,73% lên 1,21% một core, chủ yếu do `nvidia-smi` |
 | 15 | Nhánh `net-chart`: service thêm `net_total` (tổng các card mạng thật, bỏ `tailscale0`), app 2.1 vẽ thẻ mạng giống thẻ GPU với 1 biểu đồ gộp nhận/gửi thay cho danh sách từng interface |
+| 16 | App 2.2: PC tắt mà cổng USB vẫn cấp điện thì lúc bật lại tethering "bật" nhưng chết (log 10:29 và 10:50 ngày 06/12). Thêm giám sát: 40 giây không có dữ liệu thì `TetherClicker` tắt rồi bật lại tethering (giãn dần tới 10 phút). `AutoStart.sync()` để lần đổi chế độ USB đó không bị tưởng là cắm mới |
 
 ## Chưa kiểm chứng
 

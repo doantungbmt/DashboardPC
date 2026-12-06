@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -55,10 +56,49 @@ public class MainActivity extends Activity implements Poller.Listener {
     static final String EXTRA_FRESH = "fresh";
     private long usbLostAt = -1;             // elapsedRealtime luc mat ket noi USB, -1 = dang cam
 
+    /** Tethering "dang bat" (USB o RNDIS) ma khong co du lieu qua ngan nay -> coi la duong truyen chet.
+     *  Gap khi PC tat ma cong USB van cap dien: dien thoai giu RNDIS, PC bat lai thi khong gui duoc goi
+     *  nao (kernel PC bao "NETDEV WATCHDOG: transmit queue timed out"). Tat roi bat lai = rut cam cap. */
+    private static final long STALE_MS = 40000;
+    private static final long RESET_GAP_START_MS = 30000, RESET_GAP_MAX_MS = 600000;
+    private static long rndisSince = -1;          // luc thay dang cam PC + RNDIS
+    private static long lastDataAny = -1;         // luc nhan du lieu gan nhat (giu qua cac lan tao lai Activity)
+    private static long lastReset = -RESET_GAP_MAX_MS;
+    private static long resetGap = RESET_GAP_START_MS;   // khoang cach toi thieu giua 2 lan reset, x2 moi lan
+    private long watchFrom;                       // luc Activity bat dau theo doi (onResume)
+
     /** Lan cam moi that su (PC vua bat / vua cam lai cap): thu bat tethering ngay, bo gioi han 30 giay. */
     private static void freshConnection() {
         lastTetherReq = -TETHER_RETRY_MS;
         warned = false;
+        if (SystemClock.elapsedRealtime() - lastReset > 20000) {   // khong tinh lan USB doi che do do chinh minh reset
+            lastReset = -RESET_GAP_MAX_MS;
+            resetGap = RESET_GAP_START_MS;
+        }
+    }
+
+    private void warnA11y() {
+        if (warned) return;
+        warned = true;
+        Toast.makeText(this, "Bật Cài đặt → Trợ năng → PC Monitor để app tự bật chia sẻ USB",
+                Toast.LENGTH_LONG).show();
+    }
+
+    /** Dang cam PC, USB o RNDIS ma lau khong co du lieu -> nho TetherClicker tat roi bat lai tethering. */
+    private void maybeResetTether(Intent s) {
+        long now = SystemClock.elapsedRealtime();
+        if (!UsbTether.hostConnected(s) || !UsbTether.rndisOn(s)) {
+            rndisSince = -1;
+            return;
+        }
+        if (rndisSince < 0) rndisSince = now;
+        long quietFrom = Math.max(Math.max(rndisSince, lastDataAny), watchFrom);
+        if (now - quietFrom < STALE_MS || now - lastReset < resetGap) return;
+        lastReset = now;
+        resetGap = Math.min(resetGap * 2, RESET_GAP_MAX_MS);
+        Log.i(UsbTether.TAG, "Tethering bat nhung " + (now - quietFrom) / 1000
+                + " giay khong co du lieu -> tat/bat lai (lan sau toi thieu " + resetGap / 1000 + " giay)");
+        if (!TetherClicker.requestReset(this)) warnA11y();
     }
 
     private void maybeAutoTether(Intent s) {
@@ -76,11 +116,7 @@ public class MainActivity extends Activity implements Poller.Listener {
             Intent s = UsbTether.currentState(MainActivity.this);
             if (!UsbTether.hostConnected(s) || UsbTether.rndisOn(s)) return;
             lastTetherReq = SystemClock.elapsedRealtime();
-            if (!TetherClicker.request(MainActivity.this) && !warned) {
-                warned = true;
-                Toast.makeText(MainActivity.this, "Bật Cài đặt → Trợ năng → PC Monitor để app tự bật chia sẻ USB",
-                        Toast.LENGTH_LONG).show();
-            }
+            if (!TetherClicker.request(MainActivity.this)) warnA11y();
         }
     };
 
@@ -120,8 +156,10 @@ public class MainActivity extends Activity implements Poller.Listener {
         @Override
         public void run() {
             updateKeepScreen();
-            maybeAutoTether(UsbTether.currentState(MainActivity.this));   // thu lai neu tethering bi tat
-            ui.postDelayed(this, 15000);
+            Intent s = UsbTether.currentState(MainActivity.this);
+            maybeAutoTether(s);     // thu lai neu tethering bi tat
+            maybeResetTether(s);    // tethering bat ma duong truyen chet
+            ui.postDelayed(this, 5000);
         }
     };
 
@@ -190,6 +228,8 @@ public class MainActivity extends Activity implements Poller.Listener {
         }
         Intent s = registerReceiver(usbReceiver, new IntentFilter(UsbTether.ACTION_USB_STATE));
         usbHost = UsbTether.hostConnected(s);
+        AutoStart.sync(usbHost);
+        watchFrom = SystemClock.elapsedRealtime();   // dem lai 40 giay tu luc quay lai man hinh
         maybeAutoTether(s);
         ui.post(screenCheck);
         startPolling();
@@ -227,6 +267,8 @@ public class MainActivity extends Activity implements Poller.Listener {
             @Override
             public void run() {
                 lastDataAt = SystemClock.elapsedRealtime();
+                lastDataAny = lastDataAt;
+                resetGap = RESET_GAP_START_MS;
                 updateKeepScreen();
                 dash.setData(data, host);
             }
