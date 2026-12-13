@@ -7,6 +7,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 
 import org.json.JSONArray;
@@ -66,6 +68,17 @@ public class DashboardView extends View {
     private int histCount, histPos;
     private int layoutSig = -1;
 
+    /** Nut lam moi thoi tiet (dong "Do am · Gio" cua the thoi tiet). */
+    public interface OnRefreshWeather {
+        void onRefreshWeather();
+    }
+
+    private OnRefreshWeather onRefresh;
+    private final RectF refreshHit = new RectF();   // vung bam (rong hon bieu tuong)
+    private boolean refreshPressed, refreshDown;
+    private boolean weatherBusy;
+    private long busySince;
+
     public DashboardView(Context c) {
         super(c);
         dp = c.getResources().getDisplayMetrics().density;
@@ -115,6 +128,62 @@ public class DashboardView extends View {
             requestLayout();
         }
         invalidate();
+    }
+
+    public void setOnRefreshWeather(OnRefreshWeather l) {
+        onRefresh = l;
+    }
+
+    /** Dang cho PC lay thoi tiet: bieu tuong quay tron. */
+    public void setWeatherBusy(boolean b) {
+        weatherBusy = b;
+        busySince = SystemClock.uptimeMillis();
+        invalidate();
+    }
+
+    public boolean isWeatherBusy() {
+        return weatherBusy;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        boolean in = refreshHit.contains(e.getX(), e.getY());
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                refreshDown = in && onRefresh != null;
+                if (refreshDown) {          // khong goi super: nhan giu tren nut khong mo cai dat
+                    refreshPressed = true;
+                    invalidate();
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (refreshDown) {
+                    if (refreshPressed != in) {
+                        refreshPressed = in;
+                        invalidate();
+                    }
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+                if (refreshDown) {
+                    refreshDown = false;
+                    refreshPressed = false;
+                    invalidate();
+                    if (in && !weatherBusy) onRefresh.onRefreshWeather();
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                if (refreshDown) {
+                    refreshDown = false;
+                    refreshPressed = false;
+                    invalidate();
+                }
+                break;
+        }
+        return super.onTouchEvent(e);
     }
 
     public void setStatus(String s, boolean ok) {
@@ -428,11 +497,14 @@ public class DashboardView extends View {
         }
         JSONObject wt = data == null ? null : data.optJSONObject("weather");
         String place = wt == null ? "" : wt.optString("place");
+        refreshHit.setEmpty();
         String head = (place.length() > 0 ? "Thời tiết · " + place : "Thời tiết").toUpperCase(Locale.getDefault());
         title(cv, ellipsize(head, topW, 11), x, y);
         y += d(18);
         if (wt == null) {
-            if (data != null) drawWrapped(cv, "Đang lấy dữ liệu thời tiết...", x, y + d(14), topW, C_MUTED, 12);
+            if (data == null) return;
+            drawWrapped(cv, "Chưa có dữ liệu thời tiết (PC chưa lấy được từ Open-Meteo).", x, y + d(14), topW, C_MUTED, 12);
+            refreshButton(cv, r, x, w, y + d(42 + 4), "thử lại");
             return;
         }
         // Bieu tuong + nhiet do hien tai + mo ta
@@ -447,9 +519,12 @@ public class DashboardView extends View {
             text(cv, ellipsize("Cảm giác " + Math.round(feels) + "°", tw, 11), bx + d(10), y + d(32), 11,
                     feels >= 40 ? C_CRIT : (feels >= 35 ? C_WARN : C_MUTED), false, Paint.Align.LEFT);
         y += d(42 + 4);
-        // Tu day tro xuong trai het chieu ngang the
-        rowText(cv, "Độ ẩm " + wt.optInt("humidity") + "%",
-                "Gió " + Math.round(wt.optDouble("wind", 0)) + " km/h", x, w, y + d(13));
+        // Tu day tro xuong trai het chieu ngang the.
+        // Dong do am + gio; ben phai la nut lam moi (gio cap nhat + bieu tuong).
+        String upd = wt.optString("updated");
+        float left = refreshButton(cv, r, x, w, y, upd.length() > 0 ? "cập nhật " + upd : "cập nhật");
+        String hw = "Độ ẩm " + wt.optInt("humidity") + "%  ·  Gió " + Math.round(wt.optDouble("wind", 0)) + " km/h";
+        text(cv, ellipsize(hw, left - d(6) - x, 12), x, y + d(13), 12, C_MUTED, false, Paint.Align.LEFT);
         y += d(20);
         JSONArray days = wt.optJSONArray("days");
         for (int i = 0; days != null && i < days.length() && y + d(18) <= r.bottom; i++) {
@@ -460,6 +535,44 @@ public class DashboardView extends View {
                     right, x, w, y + d(13));
             y += d(18);
         }
+    }
+
+    /** Nut lam moi o le phai dong bat dau tu y: chu + bieu tuong. Tra ve canh trai vung bam. */
+    private float refreshButton(Canvas cv, RectF r, float x, float w, float y, String label) {
+        float base = y + d(13), rad = d(6);
+        float icx = x + w - rad - d(1), icy = base - d(4);
+        if (weatherBusy) label = "đang cập nhật…";
+        float lw = measure(label, 11, false), lx = icx - rad - d(6);
+        refreshHit.set(lx - lw - d(8), y - d(5), r.right - d(2), y + d(21));
+        if (refreshPressed) {
+            pFill.setColor(C_TRACK);
+            cv.drawRoundRect(refreshHit, d(4), d(4), pFill);
+        }
+        text(cv, label, lx, base, 11, weatherBusy ? C_TEXT : C_MUTED, false, Paint.Align.RIGHT);
+        drawRefreshIcon(cv, icx, icy, rad, weatherBusy || refreshPressed ? C_GREEN : C_MUTED);
+        return refreshHit.left;
+    }
+
+    /** Bieu tuong lam moi tu ve (font Android 5 co the khong co ky tu ↻); quay tron khi dang cap nhat. */
+    private void drawRefreshIcon(Canvas cv, float cx, float cy, float rad, int color) {
+        boolean spin = weatherBusy && SystemClock.uptimeMillis() - busySince < 30000;
+        cv.save();
+        if (spin) cv.rotate((SystemClock.uptimeMillis() % 900) * 360f / 900, cx, cy);
+        pLine.setColor(color);
+        rf.set(cx - rad, cy - rad, cx + rad, cy + rad);
+        cv.drawArc(rf, 30, 290, false, pLine);           // cung tron, ho o goc tren ben phai
+        double a = Math.toRadians(320);                  // dau mui ten o cuoi cung, chi theo chieu kim dong ho
+        float ex = cx + rad * (float) Math.cos(a), ey = cy + rad * (float) Math.sin(a);
+        float dx = -(float) Math.sin(a), dy = (float) Math.cos(a), h = d(3.2f);
+        path.reset();
+        path.moveTo(ex + dx * h, ey + dy * h);
+        path.lineTo(ex - dy * h, ey + dx * h);
+        path.lineTo(ex + dy * h, ey - dx * h);
+        path.close();
+        pFill.setColor(color);
+        cv.drawPath(path, pFill);
+        cv.restore();
+        if (spin) postInvalidateDelayed(30);
     }
 
     // ================================================================ helpers ve

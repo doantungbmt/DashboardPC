@@ -34,8 +34,13 @@ tự lên**, không cần chạm vào điện thoại.
 1. **PC khởi động**: systemd user manager chạy ngay khi boot (tài khoản đã bật *linger*), khởi động
    `sysinfo.service` → API lắng nghe `0.0.0.0:8082`. Luồng thời tiết lấy dữ liệu Open-Meteo
    (mạng chưa sẵn sàng thì thử lại mỗi 60 giây).
-2. **Cổng USB có host**: điện thoại nhận `USB_STATE connected`. Bộ thu `AutoStart` của app thấy cáp được cắm lại
-   sau khi đã rút quá 3 giây (tức là PC vừa bật), nên đánh thức màn hình và mở dashboard (hiện được cả trên màn hình khoá).
+2. **Cổng USB có host**: bộ thu `AutoStart` của app đánh thức màn hình và mở dashboard (hiện được cả trên màn hình khoá)
+   khi gặp một trong hai tín hiệu:
+   - `USB_STATE`: cáp được cắm lại sau khi đã rút quá 3 giây.
+   - `ACTION_POWER_CONNECTED` (app 2.3) khi USB đang `connected`. Nếu PC tắt mà cổng USB vẫn cấp điện thì điện thoại
+     **không thấy rút cáp** (USB_STATE giữ nguyên, vẫn RNDIS). Nó chỉ thấy mất nguồn sạc lúc PC tắt và có nguồn lại lúc
+     PC bật (log ngày 07/12/2026: 00:06:03 và 18:23:48). Vì vậy app 2.2 không tự mở khi người dùng đã thoát app
+     trước khi tắt PC. Cắm cục sạc tường thì USB không `connected`, nên app không bị mở nhầm.
 3. **Tự bật chia sẻ USB**: dashboard thấy đang cắm PC mà USB chưa ở chế độ RNDIS. Sau 1,5 giây nó mở
    *Settings → Tethering*; dịch vụ Trợ năng `TetherClicker` bấm công tắc "USB tethering" rồi đưa dashboard trở lại.
    Nếu tethering tắt lại, ví dụ khi PC reset cổng USB lúc khởi động, app tự thử lại mỗi 30 giây cho tới khi bật được.
@@ -64,6 +69,9 @@ và dashboard có số liệu.
 PC có IP sau khoảng 4 giây kể từ lúc tắt; dashboard tự quay lại. Trình tự trên PC
 (`USB disconnect` → thiết bị thường → `USB disconnect` → RNDIS) giống hệt lúc rút cắm cáp bằng tay.
 Chưa thử với một lần tắt/bật PC thật.
+
+Đo thực tế (app 2.3, giả lập bằng `dumpsys battery set usb 0` rồi `dumpsys battery reset`, trong lúc app ở nền
+và màn hình tắt): 1 giây sau khi có nguồn lại, `AutoStart` mở dashboard và sáng màn hình.
 
 ## Cài đặt từ đầu
 
@@ -131,6 +139,12 @@ sau đó chạy `systemctl --user daemon-reload && systemctl --user restart sysi
   mới thì gửi lại mẫu cũ để giữ kết nối. Service trả lời ping bằng pong và đáp lại frame close. Kết nối bị huỷ
   nếu dữ liệu không được ACK trong 10 giây (`TCP_USER_TIMEOUT`), ví dụ khi rút cáp.
   Thử bằng tay: `websocat ws://127.0.0.1:8082/ws` (nếu có cài).
+- `POST /api/weather/refresh` (app 2.4, nút làm mới trên thẻ thời tiết): đánh thức luồng thời tiết để gọi Open-Meteo
+  ngay, chờ tối đa 15 giây, rồi trả `{"ok": true, "updated": "12:50", "error": ""}`. Khi lỗi, `error` là câu tiếng Việt
+  ngắn (ví dụ "quá giờ khi kết nối Open-Meteo (mạng của PC chậm hoặc chặn HTTPS)") và app hiện nó lên.
+  Nếu lần lấy gần nhất mới cách chưa tới 10 giây (`WEATHER_MIN_GAP`), service trả luôn kết quả đó, không gọi lại API.
+  **Chu kỳ tự động 15 phút vẫn giữ**, tính lại từ lần lấy gần nhất (kể cả lần bấm tay).
+  Thử bằng tay: `curl -X POST http://127.0.0.1:8082/api/weather/refresh`
 - `GET /api/stats`: khoảng 1,3 KB JSON, lấy từ bản chụp mà luồng nền đã đo sẵn nên trả lời ngay. App dùng nó để
   dò tìm PC, và làm đường dự phòng nếu service không có `/ws`:
 
@@ -203,7 +217,7 @@ tethering bị ngắt. Ngoài các lúc đó, một kết nối đã giữ liên
 còn 0,33% khi app đang gọi và 0% khi rảnh, nhưng RAM tăng lên khoảng 40 MB. Bản đó đã được **revert theo yêu cầu**,
 chỉ giữ ý tưởng `SLOW_SEC=5`.
 
-## App "PC Monitor" (bản 2.2, `vn.sysinfo.monitor`)
+## App "PC Monitor" (bản 2.4, `vn.sysinfo.monitor`)
 
 ### Giao diện
 
@@ -219,6 +233,10 @@ chỉ giữ ý tưởng `SLOW_SEC=5`.
   ngăn với thời tiết bằng một đường kẻ dọc và một đường kẻ ngang. Bên trái ô là biểu tượng, nhiệt độ, mô tả,
   cảm giác như (vàng từ 35°, đỏ từ 40°). Phía dưới trải hết chiều ngang: độ ẩm, gió, dự báo 3 ngày
   (`Hôm nay`, `Ngày mai`, thứ), gồm cao/thấp và % mưa.
+- **Nút làm mới thời tiết** (2.4): ở bên phải dòng "Độ ẩm · Gió", gồm chữ "cập nhật HH:MM" và biểu tượng ↻
+  (tự vẽ bằng Canvas, vì font Android 5 có thể không có ký tự này). Bấm vào thì nút đổi thành "đang cập nhật…" và
+  biểu tượng quay tròn. Lấy xong thì giờ cập nhật đổi theo; lỗi thì hiện thông báo kèm lý do. Khi chưa có dữ liệu
+  thời tiết, nút hiện chữ "thử lại". Vùng bấm rộng hơn biểu tượng, và nhấn giữ trên nút không mở hộp thoại cài đặt.
 - Màn hình ngang chứa vừa mọi thứ, không phải cuộn. Xoay dọc thì các thẻ xếp chồng.
 - **Nhấn giữ màn hình** để mở cài đặt kết nối: để trống là *Tự động* (cổng 8082); nhập `IP:cổng` để chọn thủ công;
   nhập `:cổng` để tự dò với cổng khác.
@@ -291,6 +309,9 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
   00:52–00:55, 01:05–01:06, 01:21–01:22 ngày 05/12/2026. Nguyên nhân không phải do cáp USB. Trong lúc đó,
   lấy thời tiết bị lỗi DNS và tự thử lại.
 - `sysinfo.service` trỏ thẳng tới `~/Downloads/DashboardPC/sysinfo_server.py`. Chuyển thư mục thì phải sửa `ExecStart`.
+- **Một số mạng chặn HTTPS tới Open-Meteo.** Ngày 13/12/2026, ở mạng Wi-Fi `172.16.x`: DNS và TCP cổng 443
+  vẫn kết nối được, HTTP cổng 80 trả 200, nhưng bắt tay TLS bị treo (`_ssl.c: The handshake operation timed out`).
+  Vì vậy không có dữ liệu thời tiết. Code không sai; muốn chạy được ở mạng đó thì phải lấy qua HTTP (chưa làm).
 - Mạng USB: PC `192.168.42.71` (ổn định qua các lần bật lại), điện thoại `192.168.42.129`.
 
 ## Lịch sử thay đổi (tóm tắt phiên làm việc 04–05/12/2026)
@@ -313,6 +334,8 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
 | 14 | `SLOW_SEC` 5 → 3 giây (GPU, IP cập nhật nhanh hơn). CPU tổng tăng từ 0,73% lên 1,21% một core, chủ yếu do `nvidia-smi` |
 | 15 | Nhánh `net-chart`: service thêm `net_total` (tổng các card mạng thật, bỏ `tailscale0`), app 2.1 vẽ thẻ mạng giống thẻ GPU với 1 biểu đồ gộp nhận/gửi thay cho danh sách từng interface |
 | 16 | App 2.2: PC tắt mà cổng USB vẫn cấp điện thì lúc bật lại tethering "bật" nhưng chết (log 10:29 và 10:50 ngày 06/12). Thêm giám sát: 40 giây không có dữ liệu thì `TetherClicker` tắt rồi bật lại tethering (giãn dần tới 10 phút). `AutoStart.sync()` để lần đổi chế độ USB đó không bị tưởng là cắm mới |
+| 17 | App 2.3: tắt PC sau khi đã thoát app thì lúc bật lại app không tự mở, vì điện thoại không thấy rút USB, chỉ thấy mất/có nguồn sạc. `AutoStart` nghe thêm `ACTION_POWER_CONNECTED` (khi USB `connected`) và ghi log quyết định (`adb logcat -s PCMonitor`) |
+| 18 | Nút làm mới thời tiết: service thêm `POST /api/weather/refresh` (luồng thời tiết chờ `Condition` thay cho `sleep`, chống bấm liên tục 10 giây, lỗi trả câu tiếng Việt). App 2.4 vẽ nút ↻ ở dòng "Độ ẩm · Gió", quay tròn khi đang lấy. Đã thử cả đường lỗi (mạng `172.16.x` ngày 13/12 chặn HTTPS tới Open-Meteo) lẫn đường thành công (bản tạm gọi qua HTTP): 1,6 giây |
 
 ## Chưa kiểm chứng
 

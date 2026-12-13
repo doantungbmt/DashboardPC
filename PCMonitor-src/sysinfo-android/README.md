@@ -15,6 +15,8 @@ và cứ 60 giây thử lại WebSocket.
 ## Tự động (bản 1.2)
 - PC bật lên / cắm cáp → điện thoại sáng màn hình, mở dashboard (hiện cả trên màn hình khoá),
   tự bật **USB tethering**, tự tìm PC.
+  Nhận biết PC bật bằng `USB_STATE` (cắm lại cáp) hoặc (2.3) `ACTION_POWER_CONNECTED` khi USB đang nối với máy tính,
+  vì PC tắt mà cổng USB vẫn cấp điện thì điện thoại không thấy rút cáp, chỉ thấy mất rồi có nguồn sạc.
 - Điện thoại khởi động lại → tự mở dashboard.
 - Rút cáp / PC tắt quá 90 giây → thôi giữ màn hình sáng, màn hình tự tắt theo thời gian chờ của máy.
 - (2.2) Đang cắm PC, tethering "bật" mà 40 giây không có dữ liệu (đường truyền chết, ví dụ PC tắt mà cổng USB
@@ -35,7 +37,7 @@ App tự tìm PC: thử IP lần trước, sau đó bảng ARP của điện tho
 - Màn hình luôn sáng khi đang cắm PC hoặc vừa nhận dữ liệu. Xoay ngang để thấy CPU/RAM/GPU trên cùng một hàng.
 - Hiển thị (toàn màn hình, ẩn thanh điều hướng): CPU (%, nhiệt độ, xung, từng luồng, biểu đồ 90 giây),
   RAM/swap/uptime, GPU NVIDIA (%, nhiệt, công suất, VRAM, quạt), mạng (trái: tổng mọi card mạng, ↓/↑ + biểu đồ 90 giây),
-  thời tiết Open-Meteo + giờ và ngày của PC (phải).
+  thời tiết Open-Meteo + giờ và ngày của PC (phải), có nút ↻ làm mới thời tiết (PC gọi Open-Meteo ngay).
 
 ## Build lại từ mã nguồn (trên Ubuntu, không cần Android Studio)
 ```bash

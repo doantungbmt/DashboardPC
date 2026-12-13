@@ -264,16 +264,38 @@ public class Poller extends Thread {
         c.setRequestProperty("Connection", "close"); // tranh loi keep-alive tren Android 4
         try {
             if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
-            InputStream in = c.getInputStream();
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            in.close();
-            return bo.toString("UTF-8");
+            return readAll(c.getInputStream());
         } finally {
             c.disconnect();
         }
+    }
+
+    /** POST khong co body (vd /api/weather/refresh). */
+    static String httpPost(String url, int connectTimeout, int readTimeout) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(connectTimeout);
+        c.setReadTimeout(readTimeout);
+        c.setUseCaches(false);
+        c.setRequestProperty("Connection", "close");
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(0);
+        try {
+            c.getOutputStream().close();
+            if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+            return readAll(c.getInputStream());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String readAll(InputStream in) throws Exception {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        in.close();
+        return bo.toString("UTF-8");
     }
 
     private boolean probe(String ip, int timeout) {

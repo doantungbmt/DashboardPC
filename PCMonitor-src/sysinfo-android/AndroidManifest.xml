@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vn.sysinfo.monitor"
-    android:versionCode="13"
-    android:versionName="2.2">
+    android:versionCode="15"
+    android:versionName="2.4">
 
     <uses-sdk android:minSdkVersion="14" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -34,6 +34,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.hardware.usb.action.USB_STATE" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
             </intent-filter>
         </receiver>
 

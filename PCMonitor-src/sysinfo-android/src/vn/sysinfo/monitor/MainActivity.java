@@ -188,6 +188,12 @@ public class MainActivity extends Activity implements Poller.Listener {
         sv.addView(dash);
         setContentView(sv);
 
+        dash.setOnRefreshWeather(new DashboardView.OnRefreshWeather() {
+            @Override
+            public void onRefreshWeather() {
+                refreshWeather();
+            }
+        });
         dash.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
@@ -258,6 +264,37 @@ public class MainActivity extends Activity implements Poller.Listener {
             poller.shutdown();
             poller = null;
         }
+    }
+
+    /** Nut lam moi thoi tiet: nho PC goi Open-Meteo ngay (chu ky 15 phut tren PC van giu). */
+    private void refreshWeather() {
+        final String host = dash.getHost();
+        if (host == null || dash.isWeatherBusy()) return;
+        final int port = prefs.getInt(KEY_PORT, DEFAULT_PORT);
+        dash.setWeatherBusy(true);
+        new Thread("weather-refresh") {
+            @Override
+            public void run() {
+                String err;
+                try {
+                    JSONObject o = new JSONObject(Poller.httpPost(
+                            "http://" + host + ":" + port + "/api/weather/refresh", 3000, 20000));
+                    err = o.optBoolean("ok") ? null : o.optString("error", "lỗi không rõ");
+                } catch (Exception e) {
+                    err = "HTTP 404".equals(e.getMessage()) ? "service trên PC chưa hỗ trợ làm mới (cập nhật sysinfo_server.py)"
+                            : String.valueOf(e.getMessage());
+                }
+                final String fe = err;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        dash.setWeatherBusy(false);
+                        if (fe != null)
+                            Toast.makeText(MainActivity.this, "Không lấy được thời tiết: " + fe, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }.start();
     }
 
     // ---- Poller.Listener (goi tu thread nen) ----

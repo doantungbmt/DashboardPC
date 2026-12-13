@@ -6,6 +6,9 @@ Ket noi qua cap USB (USB tethering). Chi dung thu vien chuan Python 3.
   WS  /ws         -> WebSocket: service tu day JSON (giong /api/stats) moi giay
                      qua 1 ket noi giu nguyen (app dung cach nay)
   GET /api/stats  -> JSON thong tin he thong (app dung de do tim PC; curl; du phong)
+  POST /api/weather/refresh
+                  -> lay thoi tiet ngay (nut lam moi tren app), cho toi da 15 giay,
+                     tra {"ok", "updated", "error"}; chu ky tu dong 15 phut van giu
   GET /           -> JSON ngan de kiem tra service con song
 
 Bien moi truong:
@@ -27,6 +30,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date
@@ -40,6 +44,7 @@ SAMPLE_SEC = 1.0        # chu ky do CPU / mang
 SLOW_SEC = 3.0          # chu ky GPU / IP (ton thoi gian hon)
 WEATHER_SEC = 900       # chu ky lay thoi tiet (Open-Meteo cap nhat 15 phut/lan)
 WEATHER_RETRY_SEC = 60  # loi mang (vd luc moi khoi dong) -> thu lai som
+WEATHER_MIN_GAP = 10    # bam lam moi lien tuc: trong 10 giay sau lan lay gan nhat thi khong goi lai API
 WEATHER_LAT = float(os.environ.get("SYSINFO_LAT", "10.82"))
 WEATHER_LON = float(os.environ.get("SYSINFO_LON", "106.63"))
 WEATHER_PLACE = os.environ.get("SYSINFO_PLACE", "TP. Hồ Chí Minh")
@@ -277,11 +282,31 @@ def fetch_weather():
             "desc": desc, "icon": icon, "days": days, "updated": time.strftime("%H:%M")}
 
 
+def weather_error_text(e):
+    """Loi lay thoi tiet -> cau ngan, hien tren dien thoai."""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"Open-Meteo trả lỗi HTTP {e.code}"
+    reason = e.reason if isinstance(e, urllib.error.URLError) else e
+    if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason):
+        return "quá giờ khi kết nối Open-Meteo (mạng của PC chậm hoặc chặn HTTPS)"
+    if isinstance(reason, socket.gaierror):
+        return "không phân giải được api.open-meteo.com (mạng/DNS của PC)"
+    if isinstance(reason, OSError):
+        return f"lỗi mạng của PC: {reason.strerror or reason}"
+    return f"{type(e).__name__}: {e}"
+
+
 class Weather:
-    """Lay thoi tiet o thread rieng; loi mang thi giu so lieu cu va thu lai sau."""
+    """Lay thoi tiet o thread rieng; loi mang thi giu so lieu cu va thu lai sau.
+    refresh() danh thuc thread de lay ngay; chu ky tu dong tinh lai tu lan lay gan nhat."""
 
     def __init__(self):
         self.data = None
+        self.error = ""
+        self.gen = 0                 # so lan lay xong (ca thanh cong lan loi)
+        self.last = 0.0              # monotonic luc lay xong gan nhat
+        self.wake = False
+        self.cond = threading.Condition()
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
@@ -289,12 +314,34 @@ class Weather:
     def _loop(self):
         while True:
             try:
-                self.data = fetch_weather()
-                wait = WEATHER_SEC
+                data, err, wait = fetch_weather(), "", WEATHER_SEC
             except Exception as e:          # mang chua san sang, API loi, du lieu la...
                 print(f"weather: loi {e!r}, thu lai sau {WEATHER_RETRY_SEC}s", flush=True)
-                wait = WEATHER_RETRY_SEC
-            time.sleep(wait)
+                data, err, wait = None, weather_error_text(e), WEATHER_RETRY_SEC
+            with self.cond:
+                if data is not None:
+                    self.data = data
+                self.error = err
+                self.last = time.monotonic()
+                self.gen += 1
+                self.wake = False            # yeu cau den trong luc dang lay: lan nay da dap ung
+                self.cond.notify_all()
+                self.cond.wait_for(lambda: self.wake, timeout=wait)
+                self.wake = False
+
+    def refresh(self, timeout=15.0):
+        """Lay thoi tiet ngay. Tra ve (ok, loi). Vua lay < WEATHER_MIN_GAP giay thi tra ket qua do."""
+        with self.cond:
+            if self.gen and time.monotonic() - self.last < WEATHER_MIN_GAP:
+                return not self.error, self.error
+            gen = self.gen
+            self.wake = True
+            self.cond.notify_all()
+            if not self.cond.wait_for(lambda: self.gen != gen, timeout):
+                return False, f"Open-Meteo khong tra loi trong {timeout:.0f} giay"
+            ok, err = not self.error, self.error
+        print(f"weather: lam moi theo yeu cau -> {'ok' if ok else err}", flush=True)
+        return ok, err
 
 
 WEATHER = Weather()
@@ -496,6 +543,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        ip = self.client_address[0]
+        if ALLOW and not any(ip.startswith(p) for p in ALLOW):
+            return self._send(403, b'{"error":"forbidden"}')
+        if self.path.split("?", 1)[0] != "/api/weather/refresh":
+            return self._send(404, b'{"error":"not found"}')
+        ok, err = WEATHER.refresh()
+        w = WEATHER.data or {}
+        self._send(200, json.dumps({"ok": ok, "updated": w.get("updated", ""), "error": err}).encode())
 
     def do_GET(self):
         ip = self.client_address[0]
