@@ -11,6 +11,11 @@ Ket noi qua cap USB (USB tethering). Chi dung thu vien chuan Python 3.
                      tra {"ok", "updated", "error"}; chu ky tu dong 15 phut van giu
   GET /           -> JSON ngan de kiem tra service con song
 
+Tat PC: systemd gui SIGTERM cho service. Neu he thong dang TAT MAY (khong phai khoi dong lai, khong phai
+"systemctl --user restart/stop sysinfo") thi service gui frame dong WebSocket ma 1001, ly do "poweroff",
+cho moi app dang noi -> app tat man hinh ngay, khong cho 10 phut. Duong USB van con luc nay (service
+bi dung ~0,7 giay sau "System is powering down", truoc khi mang bi ngat).
+
 Bien moi truong:
   SYSINFO_PORT   cong lang nghe (mac dinh 8082)
   SYSINFO_BIND   dia chi bind (mac dinh 0.0.0.0)
@@ -18,6 +23,8 @@ Bien moi truong:
                  vd "192.168.42.,127.0.0.1"  (de trong = cho phep tat ca)
   SYSINFO_LAT / SYSINFO_LON / SYSINFO_PLACE
                  vi tri lay thoi tiet tu Open-Meteo (mac dinh TP. Ho Chi Minh)
+  SYSINFO_TEST_SHUTDOWN
+                 chi de thu: "poweroff" = coi moi lan nhan SIGTERM la tat may
 """
 import base64
 import hashlib
@@ -25,6 +32,7 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import struct
 import subprocess
@@ -528,6 +536,69 @@ def ws_read(sock):
     return b0 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(data))
 
 
+# ====================================================== bao app khi PC tat may
+WS_CLIENTS = {}                      # socket WebSocket dang mo -> lock gui (thread handler va SIGTERM cung gui)
+WS_CLIENTS_LOCK = threading.Lock()
+REBOOT_TARGETS = {"reboot.target", "kexec.target", "soft-reboot.target"}
+POWEROFF_TARGETS = {"poweroff.target", "halt.target"}
+
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
+    except Exception:
+        return ""
+
+
+def shutdown_kind():
+    """Goi luc nhan SIGTERM: 'poweroff' (dang tat may), 'reboot', hoac None (chi dung/khoi dong lai service)."""
+    test = os.environ.get("SYSINFO_TEST_SHUTDOWN", "").strip()
+    if test:
+        return test
+    # Luc dang tat may, job poweroff.target / reboot.target dang cho trong hang doi cua systemd
+    units = {line.split()[1] for line in _run(["systemctl", "list-jobs", "--no-legend", "--plain"]).splitlines()
+             if len(line.split()) > 1}
+    if units & REBOOT_TARGETS:
+        return "reboot"
+    if units & POWEROFF_TARGETS:
+        return "poweroff"
+    if _run(["systemctl", "is-system-running"]).strip() == "stopping":
+        return "poweroff"            # dang tat ma khong doc duoc job: coi nhu tat may
+    return None
+
+
+def notify_poweroff():
+    """Gui frame dong (1001 "poweroff") cho moi app dang noi. Tra ve so app da bao."""
+    with WS_CLIENTS_LOCK:
+        clients = list(WS_CLIENTS.items())
+    sent = 0
+    for sock, lock in clients:
+        if not lock.acquire(timeout=1):
+            continue
+        try:
+            sock.sendall(ws_frame(0x8, struct.pack("!H", 1001) + b"poweroff"))
+            sock.shutdown(socket.SHUT_WR)    # FIN sau frame dong; handler gui tiep se loi va thoat
+            sent += 1
+        except OSError:
+            pass
+        finally:
+            lock.release()
+    if sent:
+        time.sleep(0.5)                      # cho goi tin roi khoi PC truoc khi process thoat
+    return sent
+
+
+def on_sigterm(signum, frame):
+    kind = shutdown_kind()
+    if kind == "poweroff":
+        n = notify_poweroff()
+        print(f"sysinfo: PC dang tat may -> da bao {n} app tat man hinh", flush=True)
+    else:
+        print(f"sysinfo: nhan SIGTERM ({'PC khoi dong lai' if kind == 'reboot' else 'dung service'}), "
+              f"khong bao app", flush=True)
+    raise SystemExit(0)
+
+
 # ====================================================================== HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "sysinfo/2.0"
@@ -581,20 +652,30 @@ class Handler(BaseHTTPRequestHandler):
         if hasattr(socket, "TCP_USER_TIMEOUT"):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 10000)
         seq = -1
+        lock = threading.Lock()
+        with WS_CLIENTS_LOCK:
+            WS_CLIENTS[sock] = lock
+
+        def send(frame):
+            with lock:
+                sock.sendall(frame)
+
         try:
             while True:
                 seq, body = COLLECTOR.wait_next(seq, SAMPLE_SEC * 3)
-                sock.sendall(ws_frame(0x1, body))
+                send(ws_frame(0x1, body))
                 while select.select([sock], [], [], 0)[0]:     # frame tu client (ping/close)
                     op, data = ws_read(sock)
                     if op == 0x8:
-                        sock.sendall(ws_frame(0x8, data[:2]))
+                        send(ws_frame(0x8, data[:2]))
                         return
                     if op == 0x9:
-                        sock.sendall(ws_frame(0xA, data))
+                        send(ws_frame(0xA, data))
         except (OSError, ConnectionError):
             pass                       # app dong / mat ket noi
         finally:
+            with WS_CLIENTS_LOCK:
+                WS_CLIENTS.pop(sock, None)
             self.close_connection = True
 
 
@@ -603,6 +684,7 @@ def main():
     WEATHER.start()
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
     srv.daemon_threads = True
+    signal.signal(signal.SIGTERM, on_sigterm)
     print(f"sysinfo: API http://{BIND}:{PORT}/api/stats, ws://{BIND}:{PORT}/ws"
           f"  (allow={ALLOW or 'all'})", flush=True)
     for name, ip in ipv4_addrs().items():

@@ -16,10 +16,13 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Toast;
 
@@ -28,6 +31,8 @@ import org.json.JSONObject;
 /**
  * Man hinh chinh: hien dashboard (ca khi dang khoa man hinh).
  * Giu man hinh sang khi dang cam PC hoac vua nhan du lieu; PC tat thi de man hinh tu tat.
+ * Khong nhan duoc du lieu OFFLINE_EXIT_MS (10 phut), hoac service bao PC dang tat may
+ * -> tu thoat va tat man hinh (can quyen AdminReceiver).
  * Nhan giu man hinh de dat IP thu cong / chuyen ve tu dong do tim.
  */
 public class MainActivity extends Activity implements Poller.Listener {
@@ -66,6 +71,13 @@ public class MainActivity extends Activity implements Poller.Listener {
     private static long lastReset = -RESET_GAP_MAX_MS;
     private static long resetGap = RESET_GAP_START_MS;   // khoang cach toi thieu giua 2 lan reset, x2 moi lan
     private long watchFrom;                       // luc Activity bat dau theo doi (onResume)
+
+    /** Khong nhan duoc du lieu tu PC qua ngan nay (PC tat / ngu / service dung) -> thoat app, tat man hinh.
+     *  Dem tu lan nhan du lieu gan nhat, hoac tu luc nguoi dung mo / cham vao app. */
+    static final long OFFLINE_EXIT_MS = 10 * 60 * 1000;
+    /** onResume trong khoang nay sau khi chinh app nho TetherClicker mo Cai dat = quay ve tu do, khong tinh la nguoi dung mo app. */
+    private static final long OWN_RETURN_MS = 30000;
+    private static long offlineFrom = -1;
 
     /** Lan cam moi that su (PC vua bat / vua cam lai cap): thu bat tethering ngay, bo gioi han 30 giay. */
     private static void freshConnection() {
@@ -152,10 +164,35 @@ public class MainActivity extends Activity implements Poller.Listener {
         }
     };
 
+    /** Mat ket noi PC qua OFFLINE_EXIT_MS: tat man hinh, thoat app, de OfflineWatch canh PC len lai. */
+    private boolean maybeExitOffline() {
+        long now = SystemClock.elapsedRealtime();
+        long from = Math.max(lastDataAny, offlineFrom);
+        if (now - from < OFFLINE_EXIT_MS) return false;
+        exitAndSleep("Khong nhan duoc du lieu tu PC " + (now - from) / 1000 + " giay",
+                "mất kết nối PC " + OFFLINE_EXIT_MS / 60000 + " phút");
+        return true;
+    }
+
+    /** Tat man hinh (neu da cap quyen quan tri thiet bi), thoat app; OfflineWatch mo lai khi PC len. */
+    private void exitAndSleep(String why, String toast) {
+        if (isFinishing()) return;
+        offlineFrom = -1;
+        OfflineWatch.arm(this);
+        keepOn = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        boolean locked = AdminReceiver.lockNow(this);
+        Log.i(UsbTether.TAG, why + " -> thoat app, "
+                + (locked ? "da tat man hinh" : "CHUA co quyen quan tri thiet bi: man hinh tat theo thoi gian cho cua he thong"));
+        if (!locked) Toast.makeText(this, "PC Monitor: " + toast + ", đã thoát", Toast.LENGTH_LONG).show();
+        finish();
+    }
+
     private final Runnable screenCheck = new Runnable() {
         @Override
         public void run() {
             updateKeepScreen();
+            if (maybeExitOffline()) return;
             Intent s = UsbTether.currentState(MainActivity.this);
             maybeAutoTether(s);     // thu lai neu tethering bi tat
             maybeResetTether(s);    // tethering bat ma duong truyen chet
@@ -235,10 +272,21 @@ public class MainActivity extends Activity implements Poller.Listener {
         Intent s = registerReceiver(usbReceiver, new IntentFilter(UsbTether.ACTION_USB_STATE));
         usbHost = UsbTether.hostConnected(s);
         AutoStart.sync(usbHost);
-        watchFrom = SystemClock.elapsedRealtime();   // dem lai 40 giay tu luc quay lai man hinh
+        long now = SystemClock.elapsedRealtime();
+        watchFrom = now;   // dem lai 40 giay tu luc quay lai man hinh
+        OfflineWatch.disarm(this);
+        if (offlineFrom < 0 || now - Math.max(lastReset, lastTetherReq) > OWN_RETURN_MS)
+            offlineFrom = now;   // nguoi dung / AutoStart mo app: dem lai 10 phut
         maybeAutoTether(s);
         ui.post(screenCheck);
         startPolling();
+    }
+
+    /** Nguoi dung dang dung man hinh: chua thoat. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        offlineFrom = SystemClock.elapsedRealtime();
+        return super.dispatchTouchEvent(e);
     }
 
     @Override
@@ -323,6 +371,16 @@ public class MainActivity extends Activity implements Poller.Listener {
     }
 
     @Override
+    public void onPowerOff(final String host) {
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                exitAndSleep("PC " + host + " bao dang tat may", "PC đang tắt");
+            }
+        });
+    }
+
+    @Override
     public void onHostFound(String host) {
         prefs.edit().putString(KEY_LAST, host).apply();
     }
@@ -337,11 +395,22 @@ public class MainActivity extends Activity implements Poller.Listener {
                 : (port != DEFAULT_PORT ? ":" + port : ""));
         et.setHint("vd 192.168.42.100:8082, hoặc :8082 = tự động dò với cổng đó");
 
-        new AlertDialog.Builder(this)
+        final boolean admin = AdminReceiver.active(this);
+        final Button bAdmin = new Button(this);
+        bAdmin.setText(admin ? "Đã cho phép tự tắt màn hình" : "Cho phép tự tắt màn hình");
+        bAdmin.setEnabled(!admin);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(et);
+        box.addView(bAdmin);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Địa chỉ máy tính")
                 .setMessage("Để trống để app tự dò tìm PC qua USB tethering (cổng " + DEFAULT_PORT + ").\nĐang dùng: "
-                        + (dash.getHost() == null ? "chưa kết nối" : dash.getHost()))
-                .setView(et)
+                        + (dash.getHost() == null ? "chưa kết nối" : dash.getHost())
+                        + "\nMất kết nối PC " + OFFLINE_EXIT_MS / 60000 + " phút: app tự thoát"
+                        + (admin ? " và tắt màn hình." : "; muốn tắt màn hình ngay thì bấm nút dưới."))
+                .setView(box)
                 .setPositiveButton("Lưu", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
@@ -356,6 +425,18 @@ public class MainActivity extends Activity implements Poller.Listener {
                 })
                 .setNegativeButton("Hủy", null)
                 .show();
+        bAdmin.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                try {
+                    startActivity(AdminReceiver.requestIntent(MainActivity.this));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Mở Cài đặt → Bảo mật → Quản lý thiết bị → PC Monitor",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     private void saveHost(String s) {

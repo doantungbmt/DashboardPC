@@ -73,6 +73,26 @@ Chưa thử với một lần tắt/bật PC thật.
 Đo thực tế (app 2.3, giả lập bằng `dumpsys battery set usb 0` rồi `dumpsys battery reset`, trong lúc app ở nền
 và màn hình tắt): 1 giây sau khi có nguồn lại, `AutoStart` mở dashboard và sáng màn hình.
 
+## Chuyện gì xảy ra khi tắt PC (app 2.5, 2.6)
+
+- **Tắt máy bình thường** (app 2.6): systemd gửi SIGTERM cho `sysinfo` khoảng 0,7 giây sau `System is powering down`.
+  Lúc này đường USB vẫn còn (log 17/12 00:28:57 → 00:28:58). Service xem hàng đợi job của systemd
+  (`systemctl list-jobs`): có `poweroff.target`/`halt.target` thì gửi cho mọi app đang nối một gói đóng
+  WebSocket mã **1001**, lý do **`poweroff`**. App nhận được thì **tắt màn hình và thoát ngay** (đã thử: 1,1 giây).
+  Không báo khi PC **khởi động lại** (`reboot.target`) hay khi chỉ `systemctl --user restart/stop sysinfo`;
+  journal ghi `nhan SIGTERM (...), khong bao app`. Thử mà không cần tắt máy: chạy service với
+  `SYSINFO_TEST_SHUTDOWN=poweroff` rồi `kill -TERM`.
+- **PC tắt đột ngột** (mất điện, treo, rút cáp) hoặc vào **Sleep**: không ai báo, nên dùng cách dưới.
+- Dashboard đếm thời gian **không nhận được dữ liệu**, tính từ lần nhận gần nhất, hoặc từ lúc mở app / chạm vào màn hình.
+  Những lần app tự mở *Settings* để bật lại tethering rồi quay về thì không tính là mở app.
+- Đủ **10 phút** (`OFFLINE_EXIT_MS`): app tắt màn hình bằng `lockNow()` (nếu đã cấp quyền quản trị thiết bị) rồi thoát.
+  Chưa cấp quyền thì app vẫn thoát, bỏ giữ màn hình sáng, và màn hình tắt theo thời gian chờ của máy.
+- Sau khi thoát, `OfflineWatch` mỗi phút hỏi `GET /api/stats` ở IP PC lần trước (và bảng ARP), chỉ khi cáp vẫn
+  `connected` hoặc đã nhập IP thủ công. PC trả lời lại thì mở dashboard và sáng màn hình. Cách này bổ sung cho
+  `AutoStart`, vì có trường hợp PC lên lại mà không có sự kiện USB hay nguồn sạc nào (ví dụ PC thức dậy từ Sleep).
+- Tự thoát chỉ áp dụng khi app đang ở trên màn hình. Người dùng tự thoát app thì không có `OfflineWatch`;
+  `AutoStart` vẫn mở app khi PC bật như trước.
+
 ## Cài đặt từ đầu
 
 ### PC (Ubuntu)
@@ -112,6 +132,10 @@ Cần có: `python3`, `nvidia-smi` (driver NVIDIA, nếu có GPU), `ip`, `udevad
 4. Màn hình khoá nên để *None/Swipe*. Có PIN thì dashboard vẫn hiện trên màn hình khoá, nhưng
    Settings không mở được trên màn hình khoá có mật khẩu, nên bước tự bật chia sẻ USB có thể không chạy.
 5. Để điện thoại luôn bật nguồn (PC sạc qua cáp). Nếu tắt hẳn vì hết pin thì máy không tự bật lại.
+6. (App 2.5) Cho phép tự tắt màn hình: nhấn giữ dashboard → **"Cho phép tự tắt màn hình"** → **Kích hoạt**.
+   Đây là quyền *quản trị thiết bị* chỉ gồm một chính sách: khoá (tắt) màn hình. Không có quyền này thì khi mất
+   kết nối 10 phút, app vẫn thoát nhưng màn hình chỉ tắt theo thời gian chờ của máy.
+   Muốn **gỡ app** thì phải tắt quyền trước: *Settings → Security → Device administrators → PC Monitor*.
 
 ## Service `sysinfo_server.py`
 
@@ -145,6 +169,8 @@ sau đó chạy `systemctl --user daemon-reload && systemctl --user restart sysi
   Nếu lần lấy gần nhất mới cách chưa tới 10 giây (`WEATHER_MIN_GAP`), service trả luôn kết quả đó, không gọi lại API.
   **Chu kỳ tự động 15 phút vẫn giữ**, tính lại từ lần lấy gần nhất (kể cả lần bấm tay).
   Thử bằng tay: `curl -X POST http://127.0.0.1:8082/api/weather/refresh`
+- Khi PC tắt máy, service gửi frame đóng WebSocket (opcode 8) mã `1001` + chữ `poweroff` trước khi thoát
+  (app 2.6 tắt màn hình ngay). App cũ chỉ thấy mất kết nối.
 - `GET /api/stats`: khoảng 1,3 KB JSON, lấy từ bản chụp mà luồng nền đã đo sẵn nên trả lời ngay. App dùng nó để
   dò tìm PC, và làm đường dự phòng nếu service không có `/ws`:
 
@@ -217,7 +243,7 @@ tethering bị ngắt. Ngoài các lúc đó, một kết nối đã giữ liên
 còn 0,33% khi app đang gọi và 0% khi rảnh, nhưng RAM tăng lên khoảng 40 MB. Bản đó đã được **revert theo yêu cầu**,
 chỉ giữ ý tưởng `SLOW_SEC=5`.
 
-## App "PC Monitor" (bản 2.4, `vn.sysinfo.monitor`)
+## App "PC Monitor" (bản 2.6, `vn.sysinfo.monitor`)
 
 ### Giao diện
 
@@ -248,7 +274,9 @@ chỉ giữ ý tưởng `SLOW_SEC=5`.
 | `MainActivity.java` | Dashboard, giữ màn hình sáng khi đang cắm PC hoặc vừa có dữ liệu (90 giây), nhờ bật tethering khi cần (thử lại mỗi 30 giây, lần cắm mới thì thử ngay), immersive |
 | `DashboardView.java` | Vẽ toàn bộ bằng Canvas |
 | `Poller.java` | Tìm PC (`GET /api/stats`), rồi giữ kết nối WebSocket `/ws` để nhận dữ liệu mỗi giây. Tự viết client WebSocket (Android 5 không có sẵn): bắt tay, kiểm tra `Sec-WebSocket-Accept`, đọc frame, trả lời ping. Im lặng 5 giây thì coi là mất kết nối và nối lại; 3 lần lỗi liên tiếp thì dò lại PC. Service không có `/ws` thì quay về gọi HTTP mỗi giây và cứ 60 giây thử lại WebSocket |
-| `AutoStart.java` | Bộ thu `BOOT_COMPLETED` và `USB_STATE`: mở app, đánh thức màn hình |
+| `AutoStart.java` | Bộ thu `BOOT_COMPLETED`, `USB_STATE`, `ACTION_POWER_CONNECTED`: mở app, đánh thức màn hình |
+| `AdminReceiver.java` | (2.5) Quyền quản trị thiết bị chỉ để `lockNow()` (tắt màn hình), chính sách duy nhất `force-lock` (`res/xml/device_admin.xml`) |
+| `OfflineWatch.java` | (2.5) Sau khi app tự thoát vì mất kết nối: mỗi phút hỏi service trên PC (IP lần trước, bảng ARP; tối đa 4 địa chỉ, chỉ khi đang cắm PC). PC trả lời lại thì mở dashboard |
 | `TetherClicker.java` | Dịch vụ Trợ năng bấm "USB tethering". Chỉ hoạt động khi app yêu cầu, tối đa 15 giây, chỉ trong `com.android.settings` |
 | `UsbTether.java` | Đọc trạng thái USB (`connected`, `configured`, `rndis`) |
 
@@ -290,7 +318,7 @@ systemctl --user restart sysinfo         # chạy lại sau khi sửa sysinfo_se
 journalctl --user -u sysinfo -f          # log (lỗi thời tiết ghi "weather: loi ...")
 systemctl --user disable --now sysinfo   # tắt hẳn
 curl -s http://127.0.0.1:8082/api/stats | python3 -m json.tool
-adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
+adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng), gồm "-> thoat app" và "OfflineWatch"
 ```
 
 ## Hạn chế và lưu ý
@@ -336,6 +364,8 @@ adb -s 192.168.42.129:5555 logcat -s PCMonitor   # log app (qua adb mạng)
 | 16 | App 2.2: PC tắt mà cổng USB vẫn cấp điện thì lúc bật lại tethering "bật" nhưng chết (log 10:29 và 10:50 ngày 06/12). Thêm giám sát: 40 giây không có dữ liệu thì `TetherClicker` tắt rồi bật lại tethering (giãn dần tới 10 phút). `AutoStart.sync()` để lần đổi chế độ USB đó không bị tưởng là cắm mới |
 | 17 | App 2.3: tắt PC sau khi đã thoát app thì lúc bật lại app không tự mở, vì điện thoại không thấy rút USB, chỉ thấy mất/có nguồn sạc. `AutoStart` nghe thêm `ACTION_POWER_CONNECTED` (khi USB `connected`) và ghi log quyết định (`adb logcat -s PCMonitor`) |
 | 18 | Nút làm mới thời tiết: service thêm `POST /api/weather/refresh` (luồng thời tiết chờ `Condition` thay cho `sleep`, chống bấm liên tục 10 giây, lỗi trả câu tiếng Việt). App 2.4 vẽ nút ↻ ở dòng "Độ ẩm · Gió", quay tròn khi đang lấy. Đã thử cả đường lỗi (mạng `172.16.x` ngày 13/12 chặn HTTPS tới Open-Meteo) lẫn đường thành công (bản tạm gọi qua HTTP): 1,6 giây |
+| 19 | App 2.5: PC tắt mà cổng USB vẫn cấp điện thì app vẫn thấy "đang cắm PC" nên giữ màn hình sáng mãi. Nay 10 phút không có dữ liệu thì tự thoát và tắt màn hình (`DevicePolicyManager.lockNow`, cần cấp quyền quản trị thiết bị một lần). `OfflineWatch` mỗi phút hỏi lại PC để mở dashboard khi PC lên mà không có sự kiện USB/nguồn (ví dụ PC thức dậy từ Sleep) |
+| 20 | App 2.6 + service: tắt PC thì service báo ngay cho app (gói đóng WebSocket mã 1001, lý do `poweroff`). App tắt màn hình và thoát trong khoảng 1 giây, không chờ 10 phút. Service phân biệt tắt máy với khởi động lại và restart service qua `systemctl list-jobs`. Đã thử trên điện thoại: restart service thì app ở lại; giả lập tắt máy (`SYSINFO_TEST_SHUTDOWN=poweroff`) thì màn hình tắt sau 1,1 giây, và `OfflineWatch` mở lại app khoảng 1 phút sau khi service chạy lại |
 
 ## Chưa kiểm chứng
 

@@ -3,4 +3,6 @@
     <string name="app_name">PC Monitor</string>
     <string name="a11y_label">PC Monitor - tự bật chia sẻ USB</string>
     <string name="a11y_desc">Chỉ dùng để tự bấm bật \"USB tethering\" trong Cài đặt khi điện thoại được cắm vào PC. Không đọc hay gửi dữ liệu nào khác.</string>
+    <string name="admin_label">PC Monitor - tắt màn hình</string>
+    <string name="admin_desc">Chỉ dùng để tắt màn hình khi mất kết nối với PC 10 phút (PC tắt hoặc ngủ). Không đặt mật khẩu, không xoá dữ liệu.</string>
 </resources>

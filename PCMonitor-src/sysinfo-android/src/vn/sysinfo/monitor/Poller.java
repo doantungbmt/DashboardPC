@@ -44,6 +44,8 @@ public class Poller extends Thread {
         void onData(JSONObject data, String host);
         void onStatus(String msg, boolean online);
         void onHostFound(String host);
+        /** Service bao PC dang tat may (frame dong WebSocket, ly do "poweroff"). */
+        void onPowerOff(String host);
     }
 
     private static final long INTERVAL_MS = 1000;
@@ -201,7 +203,11 @@ public class Poller extends Thread {
                 readFully(in, data);
                 if (mask != null) for (int i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
 
-                if (op == 0x8) return;                                   // server dong
+                if (op == 0x8) {                                         // server dong
+                    String why = data.length > 2 ? new String(data, 2, data.length - 2, "UTF-8") : "";
+                    if ("poweroff".equals(why)) cb.onPowerOff(host);     // PC dang tat may
+                    return;
+                }
                 if (op == 0x9) { sendFrame(out, 0xA, data); continue; }  // ping -> pong
                 if (op != 0x1 && op != 0x0) continue;                    // chi nhan text
                 msg.write(data, 0, data.length);
@@ -299,6 +305,11 @@ public class Poller extends Thread {
     }
 
     private boolean probe(String ip, int timeout) {
+        return isServer(ip, port, timeout);
+    }
+
+    /** ip:port co phai service sysinfo dang chay khong (OfflineWatch cung dung). */
+    static boolean isServer(String ip, int port, int timeout) {
         try {
             String b = httpGet("http://" + ip + ":" + port + "/api/stats", timeout, timeout * 2);
             return b.contains("\"cpu_cores\"");   // service sysinfo (khong con tra hostname)
@@ -329,7 +340,7 @@ public class Poller extends Thread {
     }
 
     /** Doc /proc/net/arp (doc duoc khong can root tren Android 4). */
-    private static List<String> arpHosts() {
+    static List<String> arpHosts() {
         List<String> usb = new ArrayList<String>();
         List<String> other = new ArrayList<String>();
         BufferedReader r = null;

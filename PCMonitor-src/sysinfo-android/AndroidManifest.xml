@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vn.sysinfo.monitor"
-    android:versionCode="15"
-    android:versionName="2.4">
+    android:versionCode="17"
+    android:versionName="2.6">
 
     <uses-sdk android:minSdkVersion="14" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -35,6 +35,26 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.hardware.usb.action.USB_STATE" />
                 <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Mat ket noi PC 10 phut, app da tu thoat: moi phut thu goi PC, PC len lai thi mo dashboard -->
+        <receiver
+            android:name=".OfflineWatch"
+            android:exported="false" />
+
+        <!-- Quan tri thiet bi, chi de tat man hinh (force-lock) khi app tu thoat -->
+        <receiver
+            android:name=".AdminReceiver"
+            android:label="@string/admin_label"
+            android:description="@string/admin_desc"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
 

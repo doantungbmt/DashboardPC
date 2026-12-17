@@ -10,7 +10,8 @@ và cứ 60 giây thử lại WebSocket.
 2. Điện thoại: cài `PCMonitor.apk` (bật *Cài đặt → Bảo mật → Nguồn không xác định*), hoặc
    `adb install -r PCMonitor.apk`.
 3. Một lần duy nhất: *Settings → Accessibility → PC Monitor - tự bật chia sẻ USB* → bật.
-4. Cắm cáp. Từ đó trở đi không cần thao tác gì.
+4. (2.5) Nhấn giữ dashboard → "Cho phép tự tắt màn hình" → Kích hoạt (quyền quản trị thiết bị, chỉ để tắt màn hình).
+5. Cắm cáp. Từ đó trở đi không cần thao tác gì.
 
 ## Tự động (bản 1.2)
 - PC bật lên / cắm cáp → điện thoại sáng màn hình, mở dashboard (hiện cả trên màn hình khoá),
@@ -18,6 +19,9 @@ và cứ 60 giây thử lại WebSocket.
   Nhận biết PC bật bằng `USB_STATE` (cắm lại cáp) hoặc (2.3) `ACTION_POWER_CONNECTED` khi USB đang nối với máy tính,
   vì PC tắt mà cổng USB vẫn cấp điện thì điện thoại không thấy rút cáp, chỉ thấy mất rồi có nguồn sạc.
 - Điện thoại khởi động lại → tự mở dashboard.
+- (2.6) Tắt PC → service báo `poweroff` qua WebSocket → tắt màn hình, thoát app ngay.
+- (2.5) 10 phút không nhận được dữ liệu (PC mất điện / ngủ / service dừng) → tắt màn hình, thoát app.
+  Sau đó mỗi phút hỏi lại PC; PC trả lời thì tự mở lại dashboard.
 - Rút cáp / PC tắt quá 90 giây → thôi giữ màn hình sáng, màn hình tự tắt theo thời gian chờ của máy.
 - (2.2) Đang cắm PC, tethering "bật" mà 40 giây không có dữ liệu (đường truyền chết, ví dụ PC tắt mà cổng USB
   vẫn cấp điện) → tự tắt rồi bật lại tethering, giống rút cắm cáp. Không được thì thử lại, giãn dần tới 10 phút.
