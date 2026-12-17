@@ -164,7 +164,7 @@ public class MainActivity extends Activity implements Poller.Listener {
         }
     };
 
-    /** Mat ket noi PC qua OFFLINE_EXIT_MS: tat man hinh, thoat app, de OfflineWatch canh PC len lai. */
+    /** Mat ket noi PC qua OFFLINE_EXIT_MS: tat man hinh, thoat app. */
     private boolean maybeExitOffline() {
         long now = SystemClock.elapsedRealtime();
         long from = Math.max(lastDataAny, offlineFrom);
@@ -174,11 +174,11 @@ public class MainActivity extends Activity implements Poller.Listener {
         return true;
     }
 
-    /** Tat man hinh (neu da cap quyen quan tri thiet bi), thoat app; OfflineWatch mo lai khi PC len. */
+    /** Tat man hinh (neu da cap quyen quan tri thiet bi), thoat app.
+     *  Chi mo lai khi co tin hieu USB / nguon sac (AutoStart: PC bat, cam lai cap) hoac dien thoai khoi dong lai. */
     private void exitAndSleep(String why, String toast) {
         if (isFinishing()) return;
         offlineFrom = -1;
-        OfflineWatch.arm(this);
         keepOn = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         boolean locked = AdminReceiver.lockNow(this);
@@ -274,7 +274,6 @@ public class MainActivity extends Activity implements Poller.Listener {
         AutoStart.sync(usbHost);
         long now = SystemClock.elapsedRealtime();
         watchFrom = now;   // dem lai 40 giay tu luc quay lai man hinh
-        OfflineWatch.disarm(this);
         if (offlineFrom < 0 || now - Math.max(lastReset, lastTetherReq) > OWN_RETURN_MS)
             offlineFrom = now;   // nguoi dung / AutoStart mo app: dem lai 10 phut
         maybeAutoTether(s);

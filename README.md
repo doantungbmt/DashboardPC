@@ -87,7 +87,7 @@ và màn hình tắt): 1 giây sau khi có nguồn lại, `AutoStart` mở dashb
   Những lần app tự mở *Settings* để bật lại tethering rồi quay về thì không tính là mở app.
 - Đủ **10 phút** (`OFFLINE_EXIT_MS`): app tắt màn hình bằng `lockNow()` (nếu đã cấp quyền quản trị thiết bị) rồi thoát.
   Chưa cấp quyền thì app vẫn thoát, bỏ giữ màn hình sáng, và màn hình tắt theo thời gian chờ của máy.
-- Sau khi thoát, `OfflineWatch` mỗi phút hỏi `GET /api/stats` ở IP PC lần trước (và bảng ARP), chỉ khi cáp vẫn
+- **[Deprecated]** Sau khi thoát, `OfflineWatch` mỗi phút hỏi `GET /api/stats` ở IP PC lần trước (và bảng ARP), chỉ khi cáp vẫn
   `connected` hoặc đã nhập IP thủ công. PC trả lời lại thì mở dashboard và sáng màn hình. Cách này bổ sung cho
   `AutoStart`, vì có trường hợp PC lên lại mà không có sự kiện USB hay nguồn sạc nào (ví dụ PC thức dậy từ Sleep).
 - Tự thoát chỉ áp dụng khi app đang ở trên màn hình. Người dùng tự thoát app thì không có `OfflineWatch`;
@@ -276,7 +276,7 @@ chỉ giữ ý tưởng `SLOW_SEC=5`.
 | `Poller.java` | Tìm PC (`GET /api/stats`), rồi giữ kết nối WebSocket `/ws` để nhận dữ liệu mỗi giây. Tự viết client WebSocket (Android 5 không có sẵn): bắt tay, kiểm tra `Sec-WebSocket-Accept`, đọc frame, trả lời ping. Im lặng 5 giây thì coi là mất kết nối và nối lại; 3 lần lỗi liên tiếp thì dò lại PC. Service không có `/ws` thì quay về gọi HTTP mỗi giây và cứ 60 giây thử lại WebSocket |
 | `AutoStart.java` | Bộ thu `BOOT_COMPLETED`, `USB_STATE`, `ACTION_POWER_CONNECTED`: mở app, đánh thức màn hình |
 | `AdminReceiver.java` | (2.5) Quyền quản trị thiết bị chỉ để `lockNow()` (tắt màn hình), chính sách duy nhất `force-lock` (`res/xml/device_admin.xml`) |
-| `OfflineWatch.java` | (2.5) Sau khi app tự thoát vì mất kết nối: mỗi phút hỏi service trên PC (IP lần trước, bảng ARP; tối đa 4 địa chỉ, chỉ khi đang cắm PC). PC trả lời lại thì mở dashboard |
+| `OfflineWatch.java` | **[Deprecated]** (2.5) Sau khi app tự thoát vì mất kết nối: mỗi phút hỏi service trên PC (IP lần trước, bảng ARP; tối đa 4 địa chỉ, chỉ khi đang cắm PC). PC trả lời lại thì mở dashboard |
 | `TetherClicker.java` | Dịch vụ Trợ năng bấm "USB tethering". Chỉ hoạt động khi app yêu cầu, tối đa 15 giây, chỉ trong `com.android.settings` |
 | `UsbTether.java` | Đọc trạng thái USB (`connected`, `configured`, `rndis`) |
 

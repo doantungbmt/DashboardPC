@@ -308,7 +308,7 @@ public class Poller extends Thread {
         return isServer(ip, port, timeout);
     }
 
-    /** ip:port co phai service sysinfo dang chay khong (OfflineWatch cung dung). */
+    /** ip:port co phai service sysinfo dang chay khong. */
     static boolean isServer(String ip, int port, int timeout) {
         try {
             String b = httpGet("http://" + ip + ":" + port + "/api/stats", timeout, timeout * 2);
@@ -340,7 +340,7 @@ public class Poller extends Thread {
     }
 
     /** Doc /proc/net/arp (doc duoc khong can root tren Android 4). */
-    static List<String> arpHosts() {
+    private static List<String> arpHosts() {
         List<String> usb = new ArrayList<String>();
         List<String> other = new ArrayList<String>();
         BufferedReader r = null;

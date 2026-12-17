@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="vn.sysinfo.monitor"
-    android:versionCode="17"
-    android:versionName="2.6">
+    android:versionCode="18"
+    android:versionName="2.7">
 
     <uses-sdk android:minSdkVersion="14" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -37,11 +37,6 @@
                 <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
             </intent-filter>
         </receiver>
-
-        <!-- Mat ket noi PC 10 phut, app da tu thoat: moi phut thu goi PC, PC len lai thi mo dashboard -->
-        <receiver
-            android:name=".OfflineWatch"
-            android:exported="false" />
 
         <!-- Quan tri thiet bi, chi de tat man hinh (force-lock) khi app tu thoat -->
         <receiver

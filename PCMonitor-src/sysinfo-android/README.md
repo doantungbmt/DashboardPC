@@ -21,7 +21,7 @@ và cứ 60 giây thử lại WebSocket.
 - Điện thoại khởi động lại → tự mở dashboard.
 - (2.6) Tắt PC → service báo `poweroff` qua WebSocket → tắt màn hình, thoát app ngay.
 - (2.5) 10 phút không nhận được dữ liệu (PC mất điện / ngủ / service dừng) → tắt màn hình, thoát app.
-  Sau đó mỗi phút hỏi lại PC; PC trả lời thì tự mở lại dashboard.
+  **[Deprecated]** Sau đó mỗi phút hỏi lại PC; PC trả lời thì tự mở lại dashboard.
 - Rút cáp / PC tắt quá 90 giây → thôi giữ màn hình sáng, màn hình tự tắt theo thời gian chờ của máy.
 - (2.2) Đang cắm PC, tethering "bật" mà 40 giây không có dữ liệu (đường truyền chết, ví dụ PC tắt mà cổng USB
   vẫn cấp điện) → tự tắt rồi bật lại tethering, giống rút cắm cáp. Không được thì thử lại, giãn dần tới 10 phút.
